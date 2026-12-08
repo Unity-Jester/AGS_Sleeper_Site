@@ -153,30 +153,33 @@ export interface TransactionSettings {
   priority?: number;
 }
 
+// Server code keeps only the fields the site reads (lib/players), so the
+// rest of Sleeper's player record is optional here: anything that starts
+// relying on one must also add it to the kept fields.
 export interface SleeperPlayer {
   player_id: string;
-  first_name: string;
-  last_name: string;
   full_name: string;
   team: string | null;
   position: string;
   age: number | null;
-  years_exp: number;
-  college: string | null;
   fantasy_positions: string[];
-  status: string;
-  injury_status: string | null;
-  number: number | null;
-  depth_chart_position: string | null;
-  depth_chart_order: number | null;
-  weight: string | null;
-  height: string | null;
   search_rank: number;
-  sportradar_id: string | null;
-  espn_id: string | null;
-  yahoo_id: string | null;
-  rotowire_id: string | null;
-  fantasy_data_id: string | null;
+  first_name?: string;
+  last_name?: string;
+  years_exp?: number;
+  college?: string | null;
+  status?: string;
+  injury_status?: string | null;
+  number?: number | null;
+  depth_chart_position?: string | null;
+  depth_chart_order?: number | null;
+  weight?: string | null;
+  height?: string | null;
+  sportradar_id?: string | null;
+  espn_id?: string | null;
+  yahoo_id?: string | null;
+  rotowire_id?: string | null;
+  fantasy_data_id?: string | null;
 }
 
 export interface SleeperPlayersMap {

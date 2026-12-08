@@ -2,13 +2,13 @@ import {
   getLeague,
   getLeagueUsers,
   getLeagueRosters,
-  getAllPlayers,
   getAllHistoricalTrades,
   getAllHistoricalDrafts,
   getAllSeasonTransactions,
   getLeagueHistory,
   getUserByOwnerId,
 } from '@/lib/sleeper';
+import { getAllPlayers } from '@/lib/players';
 import { FantasyCalcSettings } from '@/lib/types';
 import { fetchHistoricalValues, buildPlayerNameMapping } from '@/lib/historicalValues';
 import { fetchFantasyCalcValues } from '@/lib/rankings';

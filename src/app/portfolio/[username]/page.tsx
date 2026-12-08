@@ -5,10 +5,10 @@ import {
   getUserLeagues,
   getLeagueRosters,
   getLeagueUsers,
-  getAllPlayers,
   getNFLState,
   getUserAvatarUrl,
 } from '@/lib/sleeper';
+import { getAllPlayers } from '@/lib/players';
 import { fetchFantasyCalcValues } from '@/lib/rankings';
 import { analyzeTeamWindows, TeamWindow, WindowVerdict } from '@/lib/rosterAnalysis';
 import { calculateExposure } from '@/lib/portfolio';

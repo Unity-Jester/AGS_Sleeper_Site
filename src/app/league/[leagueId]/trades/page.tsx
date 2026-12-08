@@ -2,12 +2,12 @@ import {
   getLeague,
   getLeagueUsers,
   getLeagueRosters,
-  getAllPlayers,
   getAllHistoricalTrades,
   getAllHistoricalDrafts,
   getTradedPicks,
   buildClientPlayersMap,
 } from '@/lib/sleeper';
+import { getAllPlayers } from '@/lib/players';
 import { fetchFantasyCalcValues, getDraftPickOptions } from '@/lib/rankings';
 import { buildOwnedPicks, deriveTierRatios } from '@/lib/tradeCalculator';
 import { generateAllReportCards } from '@/lib/tradeAnalysis';

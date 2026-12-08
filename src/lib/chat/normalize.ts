@@ -96,7 +96,7 @@ function mediaUrl(value: unknown): string | undefined {
   return url && MEDIA_HOSTS.test(url) ? url : undefined;
 }
 
-function settingValue(value: unknown): SettingValue {
+export function settingValue(value: unknown): SettingValue {
   if (value === null || value === undefined) return null;
   if (typeof value === 'number' || typeof value === 'boolean') return value;
   const text = typeof value === 'string' ? value : JSON.stringify(value);
@@ -110,7 +110,7 @@ function isUnset(value: SettingValue): boolean {
 
 // Sleeper stores some settings as 32-bit floats, so 0.04 can come back as
 // 0.03999999910593033: numbers that close are the same setting
-function sameSetting(a: SettingValue, b: SettingValue): boolean {
+export function sameSetting(a: SettingValue, b: SettingValue): boolean {
   if (a === b || (isUnset(a) && isUnset(b))) return true;
   return typeof a === 'number' && typeof b === 'number' && Math.abs(a - b) < 1e-6;
 }

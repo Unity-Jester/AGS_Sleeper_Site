@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { chatSetupMissing, getHomeChatSeasons } from '@/lib/chat/leagues';
 import { syncAll } from '@/lib/chat/service';
+import { checkLeagueSettings } from '@/lib/chat/settingsHistory';
 
 // Copies new league chat into the database and continues importing older
 // seasons. Called by the daily Vercel cron (vercel.json) and by the Chat
@@ -20,11 +21,20 @@ async function handle() {
   try {
     const seasons = await getHomeChatSeasons();
     if (!seasons) return NextResponse.json({ error: 'No chat league configured' }, { status: 503 });
-    const results = await syncAll(seasons, BUDGET_MS);
+    // Check the current season's settings for changes Sleeper doesn't
+    // announce, alongside the chat sync
+    const [results, settings] = await Promise.all([
+      syncAll(seasons, BUDGET_MS),
+      checkLeagueSettings(seasons[0].leagueId, { minIntervalMs: 10 * 60_000 }).catch(error => {
+        console.error('Settings check failed:', error);
+        return null;
+      }),
+    ]);
     const errors = results.filter(r => r.error);
     return NextResponse.json(
       {
         saved: results.reduce((n, r) => n + r.saved, 0),
+        settingsChanged: settings?.changes.length ?? null,
         seasons: results.map(r => ({
           season: r.season,
           leagueId: r.leagueId,

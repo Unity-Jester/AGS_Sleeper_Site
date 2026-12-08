@@ -85,6 +85,26 @@ export function ensureSchema(): Promise<void> {
           last_synced_at timestamptz,
           lease_until timestamptz
         )`;
+      // League settings history: the latest snapshot per league, and every
+      // difference found between snapshots (see settingsHistory.ts)
+      await sql`
+        create table if not exists league_settings_snapshots (
+          league_id bigint primary key,
+          settings jsonb not null,
+          first_checked_at timestamptz not null,
+          checked_at timestamptz not null
+        )`;
+      await sql`
+        create table if not exists league_settings_changes (
+          id bigserial primary key,
+          league_id bigint not null,
+          setting text not null,
+          old_value jsonb,
+          new_value jsonb,
+          changed_after timestamptz not null,
+          detected_at timestamptz not null
+        )`;
+      await sql`create index if not exists league_settings_changes_league_idx on league_settings_changes (league_id, detected_at desc)`;
     })().catch(error => {
       schemaReady = null; // let the next call try again
       throw error;

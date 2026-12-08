@@ -1,10 +1,10 @@
 import Link from 'next/link';
 import type { ChatMessageView } from '@/lib/chat/search';
-import type { SettingChange, SettingValue } from '@/lib/chat/normalize';
-import { scoringLabel, scoringValue } from '@/lib/scoringLabels';
+import type { SettingChange } from '@/lib/chat/normalize';
 import { HIGHLIGHT_END, HIGHLIGHT_START } from '@/lib/chat/search';
 import { cn } from '@/lib/utils';
 import LocalTime from './LocalTime';
+import SettingChangeList from './SettingChangeList';
 
 // What Sleeper's bot attachments are, for the ones we don't render
 const ATTACHMENT_LABELS: Record<string, string> = {
@@ -74,32 +74,14 @@ function Avatar({ avatar, name, isBot }: { avatar: string | null; name: string; 
   );
 }
 
-// "waiver_day_of_week" -> "Waiver day of week"
-const humanize = (key: string) => key.replace(/_/g, ' ').replace(/^\w/, c => c.toUpperCase());
-
-function formatSetting(value: SettingValue, key: string, scoring: boolean): string {
-  if (value === null) return 'unset';
-  if (typeof value === 'boolean') return value ? 'on' : 'off';
-  if (typeof value === 'number') return scoring ? scoringValue(key, value) : String(Math.round(value * 100) / 100);
-  return value;
-}
-
-// What a settings change changed, one line per setting
+// What a settings change post changed. Sleeper names the settings without
+// their area, which comes from the post type (scoring_settings_change, ...).
 function SettingChanges({ type, changes }: { type: string; changes: SettingChange[] }) {
-  if (changes.length === 0) return null;
-  const scoring = type.startsWith('scoring');
+  const area = type.startsWith('scoring') ? 'scoring' : 'settings';
   return (
-    <ul className="mt-2 w-fit max-w-full rounded-lg border border-white/[0.08] bg-white/[0.02] px-3 py-2 text-sm space-y-1">
-      {changes.map(c => (
-        <li key={c.key} className="flex flex-wrap gap-x-2">
-          <span className="text-gray-400">{scoring ? scoringLabel(c.key) : humanize(c.key)}</span>
-          <span className="text-gray-200 tabular-nums">
-            {formatSetting(c.from, c.key, scoring)} <span className="text-gray-500">→</span>{' '}
-            <span className="text-gold-300">{formatSetting(c.to, c.key, scoring)}</span>
-          </span>
-        </li>
-      ))}
-    </ul>
+    <div className="mt-2">
+      <SettingChangeList changes={changes.map(c => ({ ...c, key: `${area}.${c.key}` }))} labelPrefix={false} />
+    </div>
   );
 }
 

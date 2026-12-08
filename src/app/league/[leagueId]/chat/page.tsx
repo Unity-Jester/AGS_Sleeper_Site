@@ -2,6 +2,7 @@ import Link from 'next/link';
 import ErrorState from '@/components/ErrorState';
 import ChatMessage from '@/components/chat/ChatMessage';
 import ArchiveImporter from '@/components/chat/ArchiveImporter';
+import SettingsHistoryPanel from '@/components/chat/SettingsHistoryPanel';
 import { getLeague } from '@/lib/sleeper';
 import { chatSetupMissing, getChatSeasons } from '@/lib/chat/leagues';
 import { catchUpLatest } from '@/lib/chat/service';
@@ -17,6 +18,7 @@ import {
 import { getSleeperToken, tokenExpiry } from '@/lib/chat/sleeperChat';
 import { SHOW_OPTIONS, parseShow, type ChatShow, type SystemCategory } from '@/lib/chat/systemPosts';
 import type { SyncLeagueResult } from '@/lib/chat/sync';
+import { checkLeagueSettings, getSeasonDiffs, getSettingsHistory, type SeasonDiff, type SettingsHistory } from '@/lib/chat/settingsHistory';
 
 // Every request reads the database (and may pull new messages from Sleeper)
 export const dynamic = 'force-dynamic';
@@ -110,13 +112,16 @@ export default async function ChatPage({ params, searchParams }: ChatPageProps) 
   };
   const contextHref = (messageId: string) => `${href({ around: messageId })}#m${messageId}`;
 
-  // Pull in the newest messages first (quick, and at most every couple of minutes)
+  // First pull in the newest messages (at most every couple of minutes) and
+  // check the league's settings for changes (at most every 10 minutes)
   let catchUp: SyncLeagueResult | undefined;
-  try {
-    [catchUp] = await catchUpLatest(seasons);
-  } catch (error) {
-    console.error('Chat catch-up failed:', error);
-  }
+  const [catchUpResult, settingsCheck] = await Promise.allSettled([
+    catchUpLatest(seasons),
+    checkLeagueSettings(seasons[0].leagueId, { minIntervalMs: 10 * 60_000 }),
+  ]);
+  if (catchUpResult.status === 'fulfilled') [catchUp] = catchUpResult.value;
+  else console.error('Chat catch-up failed:', catchUpResult.reason);
+  if (settingsCheck.status === 'rejected') console.error('Settings check failed:', settingsCheck.reason);
 
   const leagueIds = seasons.map(s => s.leagueId);
   const seasonOf = new Map(seasons.map(s => [s.leagueId, s.season]));
@@ -153,6 +158,17 @@ export default async function ChatPage({ params, searchParams }: ChatPageProps) 
         action={{ href: href({}), label: 'Try Again' }}
       />
     );
+  }
+
+  // The Settings changes view also shows settings history
+  let settingsHistory: SettingsHistory | null = null;
+  let seasonDiffs: SeasonDiff[] = [];
+  if (show === 'settings' && !around) {
+    try {
+      [settingsHistory, seasonDiffs] = await Promise.all([getSettingsHistory(leagueIds), getSeasonDiffs(seasons[0].leagueId)]);
+    } catch (error) {
+      console.error('Settings history failed:', error);
+    }
   }
 
   const totalMessages = status.reduce((n, s) => n + s.messages, 0);
@@ -308,6 +324,8 @@ export default async function ChatPage({ params, searchParams }: ChatPageProps) 
           ))}
         </div>
       </form>
+
+      {settingsHistory && <SettingsHistoryPanel history={settingsHistory} seasonDiffs={seasonDiffs} />}
 
       {around ? (
         context ? (

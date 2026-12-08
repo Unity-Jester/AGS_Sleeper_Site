@@ -3,7 +3,6 @@ import {
   getLeagueRosters,
   getLeagueMatchups,
   getNFLState,
-  getAllPlayers,
   pairMatchups,
   getHeadToHeadRecords,
   getH2HForOwners,
@@ -11,6 +10,7 @@ import {
   getPlayoffBracket,
   getUserByOwnerId,
 } from '@/lib/sleeper';
+import { getAllPlayers } from '@/lib/players';
 import { getTeamName } from '@/lib/utils';
 import {
   finalWeek,

@@ -3,10 +3,10 @@ import {
   getLeague,
   getLeagueUsers,
   getLeagueRosters,
-  getAllPlayers,
   getUserAvatarUrl,
   getTradedPicks,
 } from '@/lib/sleeper';
+import { getAllPlayers } from '@/lib/players';
 import { fetchFantasyCalcValues, ownedPickValueByRoster } from '@/lib/rankings';
 import { analyzeTeamWindows, TeamWindow, WindowVerdict } from '@/lib/rosterAnalysis';
 import { FantasyCalcSettings } from '@/lib/types';

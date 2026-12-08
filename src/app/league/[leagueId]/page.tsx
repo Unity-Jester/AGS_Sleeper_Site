@@ -5,12 +5,12 @@ import {
   getLeagueMatchups,
   getAllSeasonTransactions,
   getNFLState,
-  getAllPlayers,
   getSeasonWeeklyMatchups,
   getSeasonDraftMap,
   getTradedPicks,
   pairMatchups,
 } from '@/lib/sleeper';
+import { getAllPlayers } from '@/lib/players';
 import { finalWeek, lastRegularSeasonWeek, scoredThroughWeek, weekLabel } from '@/lib/leagueWeeks';
 import { fetchFantasyCalcValues } from '@/lib/rankings';
 import { generateAllReportCards } from '@/lib/tradeAnalysis';

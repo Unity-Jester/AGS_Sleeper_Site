@@ -1,5 +1,6 @@
 import { SleeperPlayersMap } from './types';
 import { parseCSVLine, normalizePlayerName, pickRoundLabel } from './utils';
+import { cachedText } from './serverCache';
 
 // Source spreadsheet for historical player/pick values. Overridable so a
 // moved or re-shared sheet doesn't require a code change.
@@ -65,6 +66,17 @@ function parseCSV(csvText: string): HistoricalValueData {
   return { dates, pickColumns, playerColumns, values };
 }
 
+// The sheet's CSV (~4MB) through the shared data cache, compressed to
+// ~1.1MB: too big to cache as-is, it was downloaded (~2.5-4s) on every
+// cold server instance
+const loadHistoricalCsv = cachedText('historical-values-csv-v1', 6 * 60 * 60, async () => {
+  const response = await fetch(HISTORICAL_VALUES_URL, { cache: 'no-store' });
+  if (!response.ok) {
+    throw new Error(`Failed to fetch historical values: ${response.status}`);
+  }
+  return response.text();
+});
+
 // Fetch and cache historical values
 export async function fetchHistoricalValues(): Promise<HistoricalValueData> {
   const now = Date.now();
@@ -74,15 +86,7 @@ export async function fetchHistoricalValues(): Promise<HistoricalValueData> {
   }
 
   try {
-    const response = await fetch(HISTORICAL_VALUES_URL, {
-      next: { revalidate: 21600 }, // Cache for 6 hours
-    });
-
-    if (!response.ok) {
-      throw new Error(`Failed to fetch historical values: ${response.status}`);
-    }
-
-    const csvText = await response.text();
+    const csvText = await loadHistoricalCsv();
     historicalDataCache = parseCSV(csvText);
     historicalDataCacheTime = now;
 

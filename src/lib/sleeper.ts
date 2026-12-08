@@ -19,11 +19,6 @@ import { lastRegularSeasonWeek, playoffRoundWeeks, scoredThroughWeek } from './l
 
 const SLEEPER_API_BASE = 'https://api.sleeper.app/v1';
 
-// Cache for player data (large ~5MB file)
-let playersCache: SleeperPlayersMap | null = null;
-let playersCacheTime: number = 0;
-const PLAYERS_CACHE_DURATION = 24 * 60 * 60 * 1000; // 24 hours
-
 // Generic fetch helper
 async function fetchSleeper<T>(endpoint: string): Promise<T> {
   const response = await fetch(`${SLEEPER_API_BASE}${endpoint}`, {
@@ -89,21 +84,6 @@ export async function getDraftTradedPicks(draftId: string): Promise<TradedPickRe
 
 export async function getDraftPicks(draftId: string): Promise<SleeperDraftPick[]> {
   return fetchSleeper<SleeperDraftPick[]>(`/draft/${draftId}/picks`);
-}
-
-// Player data (cached)
-export async function getAllPlayers(): Promise<SleeperPlayersMap> {
-  const now = Date.now();
-
-  if (playersCache && (now - playersCacheTime) < PLAYERS_CACHE_DURATION) {
-    return playersCache;
-  }
-
-  const players = await fetchSleeper<SleeperPlayersMap>('/players/nfl');
-  playersCache = players;
-  playersCacheTime = now;
-
-  return players;
 }
 
 // Sleeper user profile (accepts username or user id)

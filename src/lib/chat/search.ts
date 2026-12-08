@@ -1,5 +1,13 @@
 import { ensureSchema, getSql } from './db';
 import type { ChatAttachment } from './normalize';
+import {
+  COMMISSIONER_TEXT_PATTERN,
+  SYSTEM_CATEGORY_TYPES,
+  knownSystemTypes,
+  systemCategory,
+  type ChatShow,
+  type SystemCategory,
+} from './systemPosts';
 
 // Read side of the chat archive: search, browse, and a message's
 // surrounding conversation. Every query is limited to one league's
@@ -85,9 +93,9 @@ export interface ChatSearchParams {
   authorId?: string;
   seasonLeagueId?: string;
   sort?: ChatSort;
-  // Sleeper's bot posts every transaction, poll and settings change; off
-  // by default so people's messages aren't buried
-  includeBots?: boolean;
+  // Members' messages (default), everything, or a group of Sleeper's
+  // system posts (see systemPosts.ts)
+  show?: ChatShow;
   page?: number;
   pageSize?: number;
   // Skip straight to substring matching. When page 1 fell back to it, the
@@ -104,6 +112,31 @@ export interface ChatSearchResult {
   mode: 'words' | 'partial' | 'browse';
 }
 
+type Sql = ReturnType<typeof getSql>;
+
+// The SQL condition for a "Show" choice. Mirrors systemCategory(): a
+// system post's attachment type picks its group, and posts of an unknown
+// type that mention the commissioner or settings join the commissioner group.
+function showFilter(sql: Sql, show: ChatShow) {
+  const type = sql`coalesce(m.attachment->>'type', '')`;
+  const unknownType = sql`${type} <> all(${knownSystemTypes()}::text[])`;
+  const mentionsCommissioner = sql`coalesce(m.text ~* ${COMMISSIONER_TEXT_PATTERN}, false)`;
+  switch (show) {
+    case 'all':
+      return sql``;
+    case 'members':
+      return sql`and not m.author_is_bot`;
+    case 'system':
+      return sql`and m.author_is_bot`;
+    case 'commissioner':
+      return sql`and m.author_is_bot and (${type} = any(${SYSTEM_CATEGORY_TYPES.commissioner}::text[]) or (${unknownType} and ${mentionsCommissioner}))`;
+    case 'other-system':
+      return sql`and m.author_is_bot and ${unknownType} and not ${mentionsCommissioner}`;
+    default:
+      return sql`and m.author_is_bot and ${type} = any(${SYSTEM_CATEGORY_TYPES[show]}::text[])`;
+  }
+}
+
 const COLUMNS = 'm.message_id, m.league_id, m.author_id, m.author_display_name, m.author_avatar, m.author_is_bot, m.text, m.created_at, m.edited_at, m.attachment, m.reactions';
 
 export async function searchChat(params: ChatSearchParams): Promise<ChatSearchResult> {
@@ -114,9 +147,10 @@ export async function searchChat(params: ChatSearchParams): Promise<ChatSearchRe
   const query = params.query?.trim() ?? '';
   const ids = params.seasonLeagueId ? [params.seasonLeagueId] : params.leagueIds;
   const leagueFilter = sql`m.league_id = any(${ids}::bigint[])`;
-  const extraFilters = sql`${params.authorId ? sql`and m.author_id = ${params.authorId}` : sql``} ${
-    params.includeBots ? sql`` : sql`and not m.author_is_bot`
-  }`;
+  const extraFilters = sql`${params.authorId ? sql`and m.author_id = ${params.authorId}` : sql``} ${showFilter(
+    sql,
+    params.show ?? 'members'
+  )}`;
   const direction = params.sort === 'oldest' ? sql`asc` : sql`desc`;
   const timeOrder = sql`m.created_at ${direction}, m.message_id ${direction}`;
 
@@ -198,32 +232,51 @@ export interface ChatAuthor {
   name: string;
   avatar: string | null;
   messages: number;
+  isBot: boolean;
 }
 
-// Everyone who has posted (not Sleeper's bot), under their latest name
+// Everyone who has posted, under their latest name: members by message
+// count, then Sleeper's system account
 export async function getChatAuthors(leagueIds: string[]): Promise<ChatAuthor[]> {
   await ensureSchema();
   const sql = getSql();
-  const rows = await sql<{ author_id: string; author_display_name: string | null; author_avatar: string | null; n: string }[]>`
-    select latest.author_id, latest.author_display_name, latest.author_avatar, counts.n
+  const rows = await sql<
+    { author_id: string; author_display_name: string | null; author_avatar: string | null; author_is_bot: boolean; n: string }[]
+  >`
+    select latest.author_id, latest.author_display_name, latest.author_avatar, latest.author_is_bot, counts.n
     from (
-      select distinct on (author_id) author_id, author_display_name, author_avatar
+      select distinct on (author_id) author_id, author_display_name, author_avatar, author_is_bot
       from chat_messages
-      where league_id = any(${leagueIds}::bigint[]) and not author_is_bot and author_id is not null
+      where league_id = any(${leagueIds}::bigint[]) and author_id is not null
       order by author_id, created_at desc
     ) latest
     join (
       select author_id, count(*) as n from chat_messages
-      where league_id = any(${leagueIds}::bigint[]) and not author_is_bot
+      where league_id = any(${leagueIds}::bigint[])
       group by author_id
     ) counts using (author_id)
-    order by counts.n desc`;
+    order by latest.author_is_bot, counts.n desc`;
   return rows.map(r => ({
     authorId: String(r.author_id),
-    name: r.author_display_name || 'Unknown',
+    name: r.author_display_name || (r.author_is_bot ? 'sys' : 'Unknown'),
     avatar: r.author_avatar,
     messages: Number(r.n),
+    isBot: r.author_is_bot,
   }));
+}
+
+// How many system posts each group holds, for the Show menu
+export async function getSystemPostCounts(leagueIds: string[]): Promise<Record<SystemCategory, number>> {
+  await ensureSchema();
+  const sql = getSql();
+  const rows = await sql<{ type: string | null; mentions: boolean; n: string }[]>`
+    select attachment->>'type' as type, coalesce(text ~* ${COMMISSIONER_TEXT_PATTERN}, false) as mentions, count(*) as n
+    from chat_messages
+    where league_id = any(${leagueIds}::bigint[]) and author_is_bot
+    group by 1, 2`;
+  const counts: Record<SystemCategory, number> = { commissioner: 0, transactions: 0, 'trade-block': 0, names: 0, 'other-system': 0 };
+  for (const r of rows) counts[systemCategory(r.type, r.mentions)] += Number(r.n);
+  return counts;
 }
 
 export interface SeasonArchiveStatus {

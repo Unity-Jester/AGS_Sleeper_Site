@@ -8,12 +8,14 @@ import { catchUpLatest } from '@/lib/chat/service';
 import {
   getArchiveStatus,
   getChatAuthors,
+  getSystemPostCounts,
   getMessageContext,
   searchChat,
   type ChatSearchResult,
   type ChatSort,
 } from '@/lib/chat/search';
 import { getSleeperToken, tokenExpiry } from '@/lib/chat/sleeperChat';
+import { SHOW_OPTIONS, parseShow, type ChatShow, type SystemCategory } from '@/lib/chat/systemPosts';
 import type { SyncLeagueResult } from '@/lib/chat/sync';
 
 // Every request reads the database (and may pull new messages from Sleeper)
@@ -83,7 +85,8 @@ export default async function ChatPage({ params, searchParams }: ChatPageProps) 
   const seasonLeagueId = seasons.some(s => s.leagueId === seasonParam) ? seasonParam : '';
   const sortParam = param(searchParams, 'sort') as ChatSort;
   const sort: ChatSort = SORTS.some(s => s.value === sortParam) ? sortParam : 'newest';
-  const includeBots = param(searchParams, 'bots') === '1';
+  // What kinds of post to show (old links used bots=1 for "everything")
+  const show = parseShow(param(searchParams, 'show'), param(searchParams, 'bots') === '1');
   const partial = param(searchParams, 'match') === 'partial';
   const page = Math.min(Math.max(parseInt(param(searchParams, 'page'), 10) || 1, 1), 2000);
   const aroundParam = param(searchParams, 'around');
@@ -96,7 +99,7 @@ export default async function ChatPage({ params, searchParams }: ChatPageProps) 
       author: authorId,
       season: seasonLeagueId,
       sort: sort === 'newest' ? '' : sort,
-      bots: includeBots ? '1' : '',
+      show: show === 'members' ? '' : show,
       match: partial ? 'partial' : '',
       page: page > 1 ? String(page) : '',
       around,
@@ -118,11 +121,12 @@ export default async function ChatPage({ params, searchParams }: ChatPageProps) 
   const leagueIds = seasons.map(s => s.leagueId);
   const seasonOf = new Map(seasons.map(s => [s.leagueId, s.season]));
 
-  let status, authors, results: ChatSearchResult | null = null, context;
+  let status, authors, systemCounts, results: ChatSearchResult | null = null, context;
   try {
-    [status, authors, results, context] = await Promise.all([
+    [status, authors, systemCounts, results, context] = await Promise.all([
       getArchiveStatus(leagueIds),
       getChatAuthors(leagueIds),
+      getSystemPostCounts(seasonLeagueId ? [seasonLeagueId] : leagueIds),
       around
         ? Promise.resolve(null)
         : searchChat({
@@ -131,7 +135,8 @@ export default async function ChatPage({ params, searchParams }: ChatPageProps) 
             authorId: authorId || undefined,
             seasonLeagueId: seasonLeagueId || undefined,
             sort,
-            includeBots,
+            // Picking someone shows all their posts, sys's included
+            show: authorId && show === 'members' ? 'all' : show,
             partial,
             page,
             pageSize: PAGE_SIZE,
@@ -158,7 +163,17 @@ export default async function ChatPage({ params, searchParams }: ChatPageProps) 
   const expiresSoon = expires && expires.getTime() - Date.now() < 30 * 24 * 3600 * 1000;
   const authorName = authors.find(a => a.authorId === authorId)?.name;
   const totalPages = results ? Math.max(1, Math.ceil(results.total / PAGE_SIZE)) : 1;
-  const searching = !!(query || authorId || seasonLeagueId);
+  const searching = !!(query || authorId || seasonLeagueId || show !== 'members');
+  const systemTotal = Object.values(systemCounts).reduce((n, c) => n + c, 0);
+  const showCount = (value: ChatShow): number | null =>
+    value === 'system' ? systemTotal : value === 'members' || value === 'all' ? null : systemCounts[value as SystemCategory];
+  const showLabel = SHOW_OPTIONS.find(o => o.value === show)!.label.replace(/^System( posts)?: /, '');
+  const QUICK_VIEWS: { value: ChatShow; label: string }[] = [
+    { value: 'commissioner', label: 'Commissioner & league changes' },
+    { value: 'system', label: 'All system posts' },
+    { value: 'transactions', label: 'Transactions' },
+    { value: 'trade-block', label: 'Trade block' },
+  ];
 
   return (
     <div className="space-y-6">
@@ -192,7 +207,10 @@ export default async function ChatPage({ params, searchParams }: ChatPageProps) 
       )}
 
       {/* Search form: a plain GET form, so it works before any JS loads */}
-      <form action={base} method="get" className="panel p-4 space-y-3" role="search">
+      {/* Keyed on the filters: links that change them (quick views, "include
+          system posts?") update the page without a reload, and the form's
+          default values only apply when it mounts */}
+      <form key={href({ page: null, around: null, match: null })} action={base} method="get" className="panel p-4 space-y-3" role="search">
         <div className="flex gap-2">
           <input
             type="search"
@@ -220,7 +238,7 @@ export default async function ChatPage({ params, searchParams }: ChatPageProps) 
             <option value="">Everyone</option>
             {authors.map(a => (
               <option key={a.authorId} value={a.authorId}>
-                {a.name} ({a.messages.toLocaleString()})
+                {a.isBot ? `${a.name} (Sleeper system posts, ${a.messages.toLocaleString()})` : `${a.name} (${a.messages.toLocaleString()})`}
               </option>
             ))}
           </select>
@@ -249,15 +267,44 @@ export default async function ChatPage({ params, searchParams }: ChatPageProps) 
               </option>
             ))}
           </select>
-          <label className="flex items-center gap-2 text-gray-400">
-            <input type="checkbox" name="bots" value="1" defaultChecked={includeBots} className="accent-gold-500" />
-            Include Sleeper bot posts
-          </label>
+          <select
+            name="show"
+            defaultValue={show}
+            aria-label="Show"
+            className="rounded-md bg-sleeper-dark border border-white/[0.1] px-2 py-1.5 text-gray-200"
+          >
+            {SHOW_OPTIONS.map(o => {
+              const count = showCount(o.value);
+              return (
+                <option key={o.value} value={o.value}>
+                  {o.label}
+                  {count !== null ? ` (${count.toLocaleString()})` : ''}
+                </option>
+              );
+            })}
+          </select>
           {searching && (
             <Link href={base} className="text-gray-500 hover:text-gray-300 ml-auto">
               Clear
             </Link>
           )}
+        </div>
+        {/* One-click views of Sleeper's system posts */}
+        <div className="flex flex-wrap items-center gap-2 text-xs pt-1">
+          <span className="text-gray-500">Quick views:</span>
+          {QUICK_VIEWS.map(v => (
+            <Link
+              key={v.value}
+              href={`${base}?${new URLSearchParams({ show: v.value, ...(seasonLeagueId ? { season: seasonLeagueId } : {}) })}`}
+              className={
+                show === v.value && !query && !authorId
+                  ? 'px-2.5 py-1 rounded-full bg-sleeper-accent text-sleeper-dark font-medium'
+                  : 'px-2.5 py-1 rounded-full border border-white/[0.1] text-gray-300 hover:text-white hover:border-gold-500/40'
+              }
+            >
+              {v.label} <span className="opacity-60">{showCount(v.value)?.toLocaleString()}</span>
+            </Link>
+          ))}
         </div>
       </form>
 
@@ -314,7 +361,15 @@ export default async function ChatPage({ params, searchParams }: ChatPageProps) 
             <div className="flex flex-wrap items-baseline justify-between gap-2">
               <h2 className="text-lg font-semibold text-white">
                 {results.mode === 'browse'
-                  ? `${authorName ? `Messages from ${authorName}` : sort === 'oldest' ? 'Earliest messages' : 'Latest messages'}${
+                  ? `${
+                      authorName
+                        ? `Messages from ${authorName}`
+                        : show !== 'members' && show !== 'all'
+                          ? showLabel.charAt(0).toUpperCase() + showLabel.slice(1)
+                          : sort === 'oldest'
+                            ? 'Earliest messages'
+                            : 'Latest messages'
+                    }${
                       seasonLeagueId ? ` · ${seasonOf.get(seasonLeagueId)} season` : ''
                     }`
                   : results.total > 0 || page === 1
@@ -348,11 +403,11 @@ export default async function ChatPage({ params, searchParams }: ChatPageProps) 
                 ) : (
                   'No messages here yet.'
                 )}
-                {!includeBots && query && page === 1 && (
+                {show === 'members' && query && page === 1 && (
                   <>
                     {' '}
-                    <Link href={href({ bots: '1', page: null, match: null })} className="text-gold-400 hover:underline">
-                      Include Sleeper bot posts?
+                    <Link href={href({ show: 'all', page: null, match: null })} className="text-gold-400 hover:underline">
+                      Include system posts?
                     </Link>
                   </>
                 )}

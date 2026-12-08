@@ -169,6 +169,7 @@ export default async function ChatPage({ params, searchParams }: ChatPageProps) 
     value === 'system' ? systemTotal : value === 'members' || value === 'all' ? null : systemCounts[value as SystemCategory];
   const showLabel = SHOW_OPTIONS.find(o => o.value === show)!.label.replace(/^System( posts)?: /, '');
   const QUICK_VIEWS: { value: ChatShow; label: string }[] = [
+    { value: 'settings', label: 'Settings changes' },
     { value: 'commissioner', label: 'Commissioner & league changes' },
     { value: 'system', label: 'All system posts' },
     { value: 'transactions', label: 'Transactions' },

@@ -25,7 +25,18 @@ export type ChatAttachment =
   | { type: 'video'; url: string }
   | { type: 'reply'; messageId: string; displayName: string; text: string }
   | { type: 'poll'; prompt: string; choices: string[] }
+  // A settings change (scoring_settings_change and the like): each setting
+  // that actually changed, with its old and new value
+  | { type: string; changes: SettingChange[] }
   | { type: string };
+
+export type SettingValue = string | number | boolean | null;
+
+export interface SettingChange {
+  key: string;
+  from: SettingValue;
+  to: SettingValue;
+}
 
 export interface ChatRow {
   messageId: string;
@@ -85,6 +96,41 @@ function mediaUrl(value: unknown): string | undefined {
   return url && MEDIA_HOSTS.test(url) ? url : undefined;
 }
 
+function settingValue(value: unknown): SettingValue {
+  if (value === null || value === undefined) return null;
+  if (typeof value === 'number' || typeof value === 'boolean') return value;
+  const text = typeof value === 'string' ? value : JSON.stringify(value);
+  return text.length > 80 ? `${text.slice(0, 79)}…` : text;
+}
+
+// An unset setting reads as off: null, 0, false and empty are the same
+function isUnset(value: SettingValue): boolean {
+  return value === null || value === 0 || value === false || value === '' || value === '[]' || value === '{}';
+}
+
+// Sleeper stores some settings as 32-bit floats, so 0.04 can come back as
+// 0.03999999910593033: numbers that close are the same setting
+function sameSetting(a: SettingValue, b: SettingValue): boolean {
+  if (a === b || (isUnset(a) && isUnset(b))) return true;
+  return typeof a === 'number' && typeof b === 'number' && Math.abs(a - b) < 1e-6;
+}
+
+// Sleeper sends a settings change as { setting: [old, new] }, and lists
+// settings that went from unset to 0 alongside the real changes; keep only
+// the real ones
+export function settingChanges(data: unknown): SettingChange[] {
+  if (!data || typeof data !== 'object' || Array.isArray(data)) return [];
+  const changes: SettingChange[] = [];
+  for (const [key, pair] of Object.entries(data as Record<string, unknown>)) {
+    if (!Array.isArray(pair) || pair.length !== 2) continue;
+    const from = settingValue(pair[0]);
+    const to = settingValue(pair[1]);
+    if (sameSetting(from, to)) continue;
+    changes.push({ key, from, to });
+  }
+  return changes.slice(0, 100);
+}
+
 export function slimAttachment(attachment: SleeperChatMessage['attachment']): ChatAttachment | null {
   if (!attachment || typeof attachment !== 'object' || !attachment.type) return null;
   const type = attachment.type;
@@ -131,6 +177,7 @@ export function slimAttachment(attachment: SleeperChatMessage['attachment']): Ch
       };
     }
     default:
+      if (type.includes('setting')) return { type, changes: settingChanges(attachment.data) };
       return { type };
   }
 }

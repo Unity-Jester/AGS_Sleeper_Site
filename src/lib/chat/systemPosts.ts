@@ -1,23 +1,27 @@
 // Sleeper's "sys" user posts league events into the chat: transactions,
-// trade-block listings, commissioner actions and so on. Each carries an
-// attachment type, which sorts them into the groups the Chat page filters
-// by. Sleeper doesn't post league *settings* changes (waivers, scoring) to
-// the chat, so those can't appear here; anything a future post says about
-// the commissioner or settings lands in the commissioner group.
+// trade-block listings, settings changes, commissioner actions and so on.
+// Each carries an attachment type, which sorts them into the groups the
+// Chat page filters by. Settings changes come as "<area>_settings_change"
+// (e.g. scoring_settings_change, with each setting's old and new value);
+// any other type with "setting" in it, or an unknown post that talks about
+// settings, joins that group too.
 
 export type ChatShow =
   | 'members' // people only (default)
   | 'all' // people and system posts
   | 'system' // every system post
+  | 'settings'
   | 'commissioner'
   | 'transactions'
   | 'trade-block'
   | 'names'
   | 'other-system';
 
-export type SystemCategory = 'commissioner' | 'transactions' | 'trade-block' | 'names' | 'other-system';
+export type SystemCategory = 'settings' | 'commissioner' | 'transactions' | 'trade-block' | 'names' | 'other-system';
 
-export const SYSTEM_CATEGORY_TYPES: Record<Exclude<SystemCategory, 'other-system'>, string[]> = {
+// Groups by exact attachment type. Settings changes are matched by name
+// instead (see isSettingsType), since Sleeper has one type per settings area.
+export const SYSTEM_CATEGORY_TYPES: Record<Exclude<SystemCategory, 'other-system' | 'settings'>, string[]> = {
   commissioner: [
     'schedule',
     'draft_order',
@@ -35,14 +39,20 @@ export const SYSTEM_CATEGORY_TYPES: Record<Exclude<SystemCategory, 'other-system
   names: ['team_name_update', 'player_nickname_update'],
 };
 
-// System posts of any other type that mention the commissioner or
-// settings count as commissioner changes too (Postgres regex, case-insensitive)
-export const COMMISSIONER_TEXT_PATTERN = '\\m(commish|commissioner|settings?)\\M';
+export function isSettingsType(attachmentType: string | null): boolean {
+  return !!attachmentType && attachmentType.includes('setting');
+}
+
+// For posts of unknown types: what their text mentions (Postgres regexes,
+// matched case-insensitively)
+export const SETTINGS_TEXT_PATTERN = '\\msettings?\\M';
+export const COMMISSIONER_TEXT_PATTERN = '\\m(commish|commissioner)\\M';
 
 export const SHOW_OPTIONS: { value: ChatShow; label: string }[] = [
   { value: 'members', label: "Members' messages" },
   { value: 'all', label: 'Everything, including system posts' },
   { value: 'system', label: 'System posts: all' },
+  { value: 'settings', label: 'System: settings changes' },
   { value: 'commissioner', label: 'System: commissioner & league changes' },
   { value: 'transactions', label: 'System: transactions' },
   { value: 'trade-block', label: 'System: trade block' },
@@ -62,11 +72,15 @@ const KNOWN_TYPES = new Map<string, SystemCategory>(
 );
 
 // Which group a system post belongs to, from its attachment type and
-// whether its text mentions the commissioner or settings
-export function systemCategory(attachmentType: string | null, mentionsCommissioner: boolean): SystemCategory {
+// what its text mentions
+export function systemCategory(
+  attachmentType: string | null,
+  mentions: { settings: boolean; commissioner: boolean }
+): SystemCategory {
   const known = attachmentType ? KNOWN_TYPES.get(attachmentType) : undefined;
   if (known) return known;
-  return mentionsCommissioner ? 'commissioner' : 'other-system';
+  if (isSettingsType(attachmentType) || mentions.settings) return 'settings';
+  return mentions.commissioner ? 'commissioner' : 'other-system';
 }
 
 export function knownSystemTypes(): string[] {

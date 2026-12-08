@@ -1,29 +1,37 @@
 import { describe, it, expect } from 'vitest';
 import { SHOW_OPTIONS, SYSTEM_CATEGORY_TYPES, knownSystemTypes, parseShow, systemCategory } from '../chat/systemPosts';
 
+const NONE = { settings: false, commissioner: false };
+const COMMISH = { settings: false, commissioner: true };
+const SETTINGS = { settings: true, commissioner: false };
+const BOTH = { settings: true, commissioner: true };
+
 describe('systemCategory', () => {
   it('groups system posts by attachment type', () => {
-    expect(systemCategory('transactions', false)).toBe('transactions');
-    expect(systemCategory('trade_block_pick', false)).toBe('trade-block');
-    expect(systemCategory('team_name_update', false)).toBe('names');
-    expect(systemCategory('schedule', false)).toBe('commissioner');
-    expect(systemCategory('roster_change_owner', true)).toBe('commissioner');
+    expect(systemCategory('transactions', NONE)).toBe('transactions');
+    expect(systemCategory('trade_block_pick', NONE)).toBe('trade-block');
+    expect(systemCategory('team_name_update', NONE)).toBe('names');
+    expect(systemCategory('schedule', NONE)).toBe('commissioner');
+    expect(systemCategory('roster_change_owner', COMMISH)).toBe('commissioner');
   });
 
-  it('puts unknown types that mention the commissioner or settings with commissioner changes', () => {
-    expect(systemCategory('league_settings_update', true)).toBe('commissioner');
-    expect(systemCategory(null, true)).toBe('commissioner');
+  it('puts every kind of settings change in settings', () => {
+    // "The commissioner changed scoring settings": text mentions both
+    expect(systemCategory('scoring_settings_change', BOTH)).toBe('settings');
+    expect(systemCategory('roster_settings_change', NONE)).toBe('settings');
+    expect(systemCategory('waiver_setting_update', NONE)).toBe('settings');
   });
 
-  it('puts other unknown types in other', () => {
-    expect(systemCategory('trophy', false)).toBe('other-system');
-    expect(systemCategory(null, false)).toBe('other-system');
+  it('sorts unknown types by what their text mentions', () => {
+    expect(systemCategory('something_new', SETTINGS)).toBe('settings');
+    expect(systemCategory('something_new', BOTH)).toBe('settings');
+    expect(systemCategory(null, COMMISH)).toBe('commissioner');
+    expect(systemCategory('trophy', NONE)).toBe('other-system');
+    expect(systemCategory(null, NONE)).toBe('other-system');
   });
 
   it('keeps the known type for a post that also mentions the commissioner', () => {
-    // "TyrJu1 used commissioner powers..." is a known type; a transaction
-    // mentioning the commish is still a transaction
-    expect(systemCategory('transactions', true)).toBe('transactions');
+    expect(systemCategory('transactions', BOTH)).toBe('transactions');
   });
 
   it('assigns each known type to one group', () => {

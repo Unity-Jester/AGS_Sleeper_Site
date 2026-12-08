@@ -2,6 +2,7 @@ import { ensureSchema, getSql } from './db';
 import type { ChatAttachment } from './normalize';
 import {
   COMMISSIONER_TEXT_PATTERN,
+  SETTINGS_TEXT_PATTERN,
   SYSTEM_CATEGORY_TYPES,
   knownSystemTypes,
   systemCategory,
@@ -115,11 +116,13 @@ export interface ChatSearchResult {
 type Sql = ReturnType<typeof getSql>;
 
 // The SQL condition for a "Show" choice. Mirrors systemCategory(): a
-// system post's attachment type picks its group, and posts of an unknown
-// type that mention the commissioner or settings join the commissioner group.
+// known attachment type picks the group; otherwise a settings type or text
+// about settings means settings, then text about the commissioner means
+// commissioner, and anything else is other.
 function showFilter(sql: Sql, show: ChatShow) {
   const type = sql`coalesce(m.attachment->>'type', '')`;
   const unknownType = sql`${type} <> all(${knownSystemTypes()}::text[])`;
+  const settings = sql`(${type} like '%setting%' or coalesce(m.text ~* ${SETTINGS_TEXT_PATTERN}, false))`;
   const mentionsCommissioner = sql`coalesce(m.text ~* ${COMMISSIONER_TEXT_PATTERN}, false)`;
   switch (show) {
     case 'all':
@@ -128,10 +131,12 @@ function showFilter(sql: Sql, show: ChatShow) {
       return sql`and not m.author_is_bot`;
     case 'system':
       return sql`and m.author_is_bot`;
+    case 'settings':
+      return sql`and m.author_is_bot and ${unknownType} and ${settings}`;
     case 'commissioner':
-      return sql`and m.author_is_bot and (${type} = any(${SYSTEM_CATEGORY_TYPES.commissioner}::text[]) or (${unknownType} and ${mentionsCommissioner}))`;
+      return sql`and m.author_is_bot and (${type} = any(${SYSTEM_CATEGORY_TYPES.commissioner}::text[]) or (${unknownType} and not ${settings} and ${mentionsCommissioner}))`;
     case 'other-system':
-      return sql`and m.author_is_bot and ${unknownType} and not ${mentionsCommissioner}`;
+      return sql`and m.author_is_bot and ${unknownType} and not ${settings} and not ${mentionsCommissioner}`;
     default:
       return sql`and m.author_is_bot and ${type} = any(${SYSTEM_CATEGORY_TYPES[show]}::text[])`;
   }
@@ -269,13 +274,23 @@ export async function getChatAuthors(leagueIds: string[]): Promise<ChatAuthor[]>
 export async function getSystemPostCounts(leagueIds: string[]): Promise<Record<SystemCategory, number>> {
   await ensureSchema();
   const sql = getSql();
-  const rows = await sql<{ type: string | null; mentions: boolean; n: string }[]>`
-    select attachment->>'type' as type, coalesce(text ~* ${COMMISSIONER_TEXT_PATTERN}, false) as mentions, count(*) as n
+  const rows = await sql<{ type: string | null; settings: boolean; commissioner: boolean; n: string }[]>`
+    select attachment->>'type' as type,
+      coalesce(text ~* ${SETTINGS_TEXT_PATTERN}, false) as settings,
+      coalesce(text ~* ${COMMISSIONER_TEXT_PATTERN}, false) as commissioner,
+      count(*) as n
     from chat_messages
     where league_id = any(${leagueIds}::bigint[]) and author_is_bot
-    group by 1, 2`;
-  const counts: Record<SystemCategory, number> = { commissioner: 0, transactions: 0, 'trade-block': 0, names: 0, 'other-system': 0 };
-  for (const r of rows) counts[systemCategory(r.type, r.mentions)] += Number(r.n);
+    group by 1, 2, 3`;
+  const counts: Record<SystemCategory, number> = {
+    settings: 0,
+    commissioner: 0,
+    transactions: 0,
+    'trade-block': 0,
+    names: 0,
+    'other-system': 0,
+  };
+  for (const r of rows) counts[systemCategory(r.type, r)] += Number(r.n);
   return counts;
 }
 

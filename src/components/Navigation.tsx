@@ -14,10 +14,17 @@ const navItems = [
   { path: '/trades', label: 'Trades' },
   { path: '/vault', label: 'Vault' },
   { path: '/history', label: 'History' },
+  { path: '/chat', label: 'Chat', chatOnly: true },
   { path: '/settings', label: 'Settings' },
 ];
 
-export default function Navigation() {
+interface NavigationProps {
+  // Seasons of the league whose chat this site archives; the Chat link
+  // only shows on those
+  chatLeagueIds?: string[];
+}
+
+export default function Navigation({ chatLeagueIds = [] }: NavigationProps) {
   const pathname = usePathname();
   const [menuOpen, setMenuOpen] = useState(false);
   const [copied, setCopied] = useState(false);
@@ -32,7 +39,9 @@ export default function Navigation() {
   const leagueMatch = pathname.match(/^\/league\/([^/]+)/);
   const base = leagueMatch ? `/league/${leagueMatch[1]}` : null;
   const links = base
-    ? navItems.map(item => ({ href: `${base}${item.path}`, label: item.label }))
+    ? navItems
+        .filter(item => !item.chatOnly || chatLeagueIds.includes(leagueMatch![1]))
+        .map(item => ({ href: `${base}${item.path}`, label: item.label }))
     : [];
 
   // Share the league dashboard via the native share sheet when available,
@@ -76,14 +85,15 @@ export default function Navigation() {
                   <path d="M3 7.5l4.6 4.1L12 4.5l4.4 7.1L21 7.5l-1.7 9.7a1 1 0 01-1 .8H5.7a1 1 0 01-1-.8L3 7.5z" />
                 </svg>
               </div>
-              <span className="font-display text-lg text-white hidden sm:block leading-none">
+              <span className="font-display text-lg text-white hidden sm:block lg:hidden xl:block leading-none">
                 Dynasty <span className="text-gold-gradient">League Hub</span>
               </span>
             </Link>
           </div>
 
           {/* Desktop nav */}
-          <div className="hidden lg:flex items-center gap-1">
+          {/* Tight padding and no wrapping so every link fits on one line from lg up */}
+          <div className="hidden lg:flex items-center">
             {links.map((item) => {
               const isActive = pathname === item.href;
               return (
@@ -91,7 +101,7 @@ export default function Navigation() {
                   key={item.href}
                   href={item.href}
                   className={cn(
-                    'px-3 py-2 rounded-md text-sm font-medium transition-colors',
+                    'px-2.5 py-2 rounded-md text-sm font-medium whitespace-nowrap transition-colors',
                     isActive
                       ? 'bg-sleeper-accent text-sleeper-dark'
                       : 'text-gray-300 hover:bg-white/[0.06] hover:text-white'
@@ -104,7 +114,7 @@ export default function Navigation() {
             <Link
               href="/portfolio"
               className={cn(
-                'px-3 py-2 rounded-md text-sm font-medium transition-colors',
+                'px-2.5 py-2 rounded-md text-sm font-medium whitespace-nowrap transition-colors',
                 pathname.startsWith('/portfolio')
                   ? 'bg-sleeper-accent text-sleeper-dark'
                   : 'text-gray-300 hover:bg-white/[0.06] hover:text-white'
@@ -114,7 +124,7 @@ export default function Navigation() {
             </Link>
             <Link
               href="/start"
-              className="ml-2 px-3 py-2 rounded-md text-sm font-medium text-gray-500 hover:bg-white/[0.06] hover:text-gold-400 transition-colors"
+              className="ml-1 px-2.5 py-2 rounded-md text-sm font-medium whitespace-nowrap text-gray-500 hover:bg-white/[0.06] hover:text-gold-400 transition-colors"
               title="Switch league"
             >
               {base ? 'Switch League' : 'Find a League'}

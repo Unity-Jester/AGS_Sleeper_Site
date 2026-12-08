@@ -1,0 +1,414 @@
+import Link from 'next/link';
+import ErrorState from '@/components/ErrorState';
+import ChatMessage from '@/components/chat/ChatMessage';
+import ArchiveImporter from '@/components/chat/ArchiveImporter';
+import { getLeague } from '@/lib/sleeper';
+import { chatSetupMissing, getChatSeasons } from '@/lib/chat/leagues';
+import { catchUpLatest } from '@/lib/chat/service';
+import {
+  getArchiveStatus,
+  getChatAuthors,
+  getMessageContext,
+  searchChat,
+  type ChatSearchResult,
+  type ChatSort,
+} from '@/lib/chat/search';
+import { getSleeperToken, tokenExpiry } from '@/lib/chat/sleeperChat';
+import type { SyncLeagueResult } from '@/lib/chat/sync';
+
+// Every request reads the database (and may pull new messages from Sleeper)
+export const dynamic = 'force-dynamic';
+export const maxDuration = 30;
+
+const PAGE_SIZE = 50;
+const SORTS: { value: ChatSort; label: string }[] = [
+  { value: 'newest', label: 'Newest first' },
+  { value: 'oldest', label: 'Oldest first' },
+  { value: 'relevance', label: 'Best match' },
+];
+
+interface ChatPageProps {
+  params: { leagueId: string };
+  searchParams: Record<string, string | string[] | undefined>;
+}
+
+function param(searchParams: ChatPageProps['searchParams'], key: string): string {
+  const value = searchParams[key];
+  return (Array.isArray(value) ? value[0] : value ?? '').trim();
+}
+
+const isId = (value: string) => /^\d{1,20}$/.test(value);
+
+const monthYear = (date: Date) => date.toLocaleDateString('en-US', { month: 'short', year: 'numeric', timeZone: 'UTC' });
+
+export default async function ChatPage({ params, searchParams }: ChatPageProps) {
+  const { leagueId } = params;
+  const base = `/league/${leagueId}/chat`;
+
+  const missing = chatSetupMissing();
+  if (missing.length > 0) {
+    return (
+      <ErrorState
+        title="Chat Search Isn't Set Up"
+        detail={`This site still needs ${missing.join(', ')} before it can archive the league chat. See the README for setup.`}
+        transient={false}
+        action={{ href: `/league/${leagueId}`, label: 'Back to Dashboard' }}
+      />
+    );
+  }
+
+  let seasons;
+  let league;
+  try {
+    [seasons, league] = await Promise.all([getChatSeasons(leagueId), getLeague(leagueId)]);
+  } catch {
+    return <ErrorState title="Error Loading League" detail="Could not load this league from Sleeper." />;
+  }
+  if (!seasons) {
+    return (
+      <ErrorState
+        title="Chat Search Isn't Available Here"
+        detail="This site only archives the chat of its own league."
+        transient={false}
+        action={{ href: `/league/${leagueId}`, label: 'Back to Dashboard' }}
+      />
+    );
+  }
+
+  // Read the query
+  const query = param(searchParams, 'q').slice(0, 200);
+  const authorParam = param(searchParams, 'author');
+  const authorId = isId(authorParam) ? authorParam : '';
+  const seasonParam = param(searchParams, 'season');
+  const seasonLeagueId = seasons.some(s => s.leagueId === seasonParam) ? seasonParam : '';
+  const sortParam = param(searchParams, 'sort') as ChatSort;
+  const sort: ChatSort = SORTS.some(s => s.value === sortParam) ? sortParam : 'newest';
+  const includeBots = param(searchParams, 'bots') === '1';
+  const partial = param(searchParams, 'match') === 'partial';
+  const page = Math.min(Math.max(parseInt(param(searchParams, 'page'), 10) || 1, 1), 2000);
+  const aroundParam = param(searchParams, 'around');
+  const around = isId(aroundParam) ? aroundParam : '';
+
+  // The page's own state as a URL, with some values changed
+  const href = (changes: Record<string, string | number | null>) => {
+    const values: Record<string, string> = {
+      q: query,
+      author: authorId,
+      season: seasonLeagueId,
+      sort: sort === 'newest' ? '' : sort,
+      bots: includeBots ? '1' : '',
+      match: partial ? 'partial' : '',
+      page: page > 1 ? String(page) : '',
+      around,
+    };
+    for (const [key, value] of Object.entries(changes)) values[key] = value === null ? '' : String(value);
+    const qs = new URLSearchParams(Object.entries(values).filter(([, v]) => v !== '')).toString();
+    return qs ? `${base}?${qs}` : base;
+  };
+  const contextHref = (messageId: string) => `${href({ around: messageId })}#m${messageId}`;
+
+  // Pull in the newest messages first (quick, and at most every couple of minutes)
+  let catchUp: SyncLeagueResult | undefined;
+  try {
+    [catchUp] = await catchUpLatest(seasons);
+  } catch (error) {
+    console.error('Chat catch-up failed:', error);
+  }
+
+  const leagueIds = seasons.map(s => s.leagueId);
+  const seasonOf = new Map(seasons.map(s => [s.leagueId, s.season]));
+
+  let status, authors, results: ChatSearchResult | null = null, context;
+  try {
+    [status, authors, results, context] = await Promise.all([
+      getArchiveStatus(leagueIds),
+      getChatAuthors(leagueIds),
+      around
+        ? Promise.resolve(null)
+        : searchChat({
+            leagueIds,
+            query,
+            authorId: authorId || undefined,
+            seasonLeagueId: seasonLeagueId || undefined,
+            sort,
+            includeBots,
+            partial,
+            page,
+            pageSize: PAGE_SIZE,
+          }),
+      around ? getMessageContext(leagueIds, around) : Promise.resolve(null),
+    ]);
+  } catch (error) {
+    console.error('Chat search failed:', error);
+    return (
+      <ErrorState
+        title="Chat Search Is Unavailable"
+        detail="The chat archive couldn't be reached. This is usually a temporary database problem."
+        transient={false}
+        action={{ href: href({}), label: 'Try Again' }}
+      />
+    );
+  }
+
+  const totalMessages = status.reduce((n, s) => n + s.messages, 0);
+  const importing = status.some(s => !s.backfillDone);
+  const firstAt = status.map(s => s.firstAt).filter((d): d is Date => !!d).sort((a, b) => a.getTime() - b.getTime())[0];
+  const token = getSleeperToken();
+  const expires = token ? tokenExpiry(token) : null;
+  const expiresSoon = expires && expires.getTime() - Date.now() < 30 * 24 * 3600 * 1000;
+  const authorName = authors.find(a => a.authorId === authorId)?.name;
+  const totalPages = results ? Math.max(1, Math.ceil(results.total / PAGE_SIZE)) : 1;
+  const searching = !!(query || authorId || seasonLeagueId);
+
+  return (
+    <div className="space-y-6">
+      <div>
+        <p className="text-[11px] font-sans font-semibold uppercase tracking-[0.2em] text-gold-500 mb-2">League Chat</p>
+        <h1 className="text-3xl text-white">On the Record</h1>
+        <p className="text-gray-400 mt-1">
+          {league.name} &middot; {totalMessages.toLocaleString()} messages
+          {firstAt ? ` since ${monthYear(firstAt)}` : ''}
+          {importing ? ' so far' : ', all searchable'}
+        </p>
+        <div className="keyline mt-4" />
+      </div>
+
+      {importing && (
+        <div className="panel p-4 border-gold-500/20 flex flex-col sm:flex-row sm:items-center gap-2 sm:gap-4">
+          <p className="text-sm text-gray-300">
+            <span className="text-gold-400 font-medium">Importing chat history.</span> Older seasons are still being
+            copied from Sleeper, so searches cover what&apos;s imported so far.
+          </p>
+          <ArchiveImporter />
+        </div>
+      )}
+
+      {(catchUp?.error || expiresSoon) && (
+        <p className="text-xs text-yellow-500/80">
+          {catchUp?.error
+            ? "Couldn't fetch the newest messages from Sleeper just now; results may be a few minutes behind."
+            : `The Sleeper login this archive uses expires ${expires!.toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' })}; new messages stop arriving after that until it's renewed.`}
+        </p>
+      )}
+
+      {/* Search form: a plain GET form, so it works before any JS loads */}
+      <form action={base} method="get" className="panel p-4 space-y-3" role="search">
+        <div className="flex gap-2">
+          <input
+            type="search"
+            name="q"
+            defaultValue={query}
+            placeholder='Search the chat: words, "exact phrase", -exclude'
+            aria-label="Search the chat"
+            maxLength={200}
+            className="flex-1 min-w-0 rounded-lg bg-sleeper-dark border border-white/[0.1] px-3 py-2 text-white placeholder-gray-500 focus:outline-none focus:border-gold-500/60"
+          />
+          <button
+            type="submit"
+            className="px-4 py-2 rounded-lg bg-sleeper-accent text-sleeper-dark font-medium hover:bg-sleeper-accent/80 transition-colors"
+          >
+            Search
+          </button>
+        </div>
+        <div className="flex flex-wrap items-center gap-3 text-sm">
+          <select
+            name="author"
+            defaultValue={authorId}
+            aria-label="Who posted"
+            className="rounded-md bg-sleeper-dark border border-white/[0.1] px-2 py-1.5 text-gray-200"
+          >
+            <option value="">Everyone</option>
+            {authors.map(a => (
+              <option key={a.authorId} value={a.authorId}>
+                {a.name} ({a.messages.toLocaleString()})
+              </option>
+            ))}
+          </select>
+          <select
+            name="season"
+            defaultValue={seasonLeagueId}
+            aria-label="Season"
+            className="rounded-md bg-sleeper-dark border border-white/[0.1] px-2 py-1.5 text-gray-200"
+          >
+            <option value="">All seasons</option>
+            {seasons.map(s => (
+              <option key={s.leagueId} value={s.leagueId}>
+                {s.season} season
+              </option>
+            ))}
+          </select>
+          <select
+            name="sort"
+            defaultValue={sort}
+            aria-label="Sort"
+            className="rounded-md bg-sleeper-dark border border-white/[0.1] px-2 py-1.5 text-gray-200"
+          >
+            {SORTS.map(s => (
+              <option key={s.value} value={s.value}>
+                {s.label}
+              </option>
+            ))}
+          </select>
+          <label className="flex items-center gap-2 text-gray-400">
+            <input type="checkbox" name="bots" value="1" defaultChecked={includeBots} className="accent-gold-500" />
+            Include Sleeper bot posts
+          </label>
+          {searching && (
+            <Link href={base} className="text-gray-500 hover:text-gray-300 ml-auto">
+              Clear
+            </Link>
+          )}
+        </div>
+      </form>
+
+      {around ? (
+        context ? (
+          <section className="space-y-3">
+            <div className="flex items-center justify-between gap-4">
+              <h2 className="text-lg font-semibold text-white">
+                Conversation &middot; {seasonOf.get(context.target.leagueId)} season
+              </h2>
+              <Link href={href({ around: null })} className="text-sm text-gold-500/80 hover:text-gold-400">
+                ← Back to {searching ? 'results' : 'latest'}
+              </Link>
+            </div>
+            <div className="panel divide-y divide-white/[0.04] py-1">
+              {context.moreBefore && (
+                <Link
+                  href={contextHref(context.messages[0].messageId)}
+                  className="block text-center text-sm text-gray-500 hover:text-gray-300 py-2"
+                >
+                  ↑ Earlier messages
+                </Link>
+              )}
+              {context.messages.map(m => (
+                <ChatMessage
+                  key={m.messageId}
+                  message={m}
+                  contextHref={contextHref}
+                  showContextLink={false}
+                  focused={m.messageId === around}
+                />
+              ))}
+              {context.moreAfter && (
+                <Link
+                  href={contextHref(context.messages[context.messages.length - 1].messageId)}
+                  className="block text-center text-sm text-gray-500 hover:text-gray-300 py-2"
+                >
+                  ↓ Later messages
+                </Link>
+              )}
+            </div>
+          </section>
+        ) : (
+          <div className="panel p-6 text-center text-gray-400">
+            That message isn&apos;t in the archive.{' '}
+            <Link href={href({ around: null })} className="text-gold-400 hover:underline">
+              Back
+            </Link>
+          </div>
+        )
+      ) : (
+        results && (
+          <section className="space-y-3">
+            <div className="flex flex-wrap items-baseline justify-between gap-2">
+              <h2 className="text-lg font-semibold text-white">
+                {results.mode === 'browse'
+                  ? `${authorName ? `Messages from ${authorName}` : sort === 'oldest' ? 'Earliest messages' : 'Latest messages'}${
+                      seasonLeagueId ? ` · ${seasonOf.get(seasonLeagueId)} season` : ''
+                    }`
+                  : results.total > 0 || page === 1
+                    ? `${results.total.toLocaleString()} message${results.total === 1 ? '' : 's'} matching “${query}”`
+                    : `Results for “${query}”`}
+              </h2>
+              {results.total > 0 && (
+                <span className="text-xs text-gray-500">
+                  {results.mode === 'browse' && `${results.total.toLocaleString()} messages · `}
+                  Page {page} of {totalPages.toLocaleString()}
+                </span>
+              )}
+            </div>
+            {results.mode === 'partial' && results.total > 0 && (
+              <p className="text-xs text-gray-500">
+                No whole-word matches, so these are messages containing “{query}” anywhere.
+              </p>
+            )}
+
+            {results.messages.length === 0 ? (
+              <div className="panel p-8 text-center text-gray-400">
+                {page > 1 ? (
+                  <>
+                    There are no more results.{' '}
+                    <Link href={href({ page: null })} className="text-gold-400 hover:underline">
+                      Back to page 1
+                    </Link>
+                  </>
+                ) : query ? (
+                  `Nothing in the chat matches “${query}”.`
+                ) : (
+                  'No messages here yet.'
+                )}
+                {!includeBots && query && page === 1 && (
+                  <>
+                    {' '}
+                    <Link href={href({ bots: '1', page: null, match: null })} className="text-gold-400 hover:underline">
+                      Include Sleeper bot posts?
+                    </Link>
+                  </>
+                )}
+              </div>
+            ) : (
+              <div className="panel divide-y divide-white/[0.04] py-1">
+                {results.messages.map(m => (
+                  <ChatMessage
+                    key={m.messageId}
+                    message={m}
+                    season={seasonLeagueId ? null : seasonOf.get(m.leagueId)}
+                    contextHref={contextHref}
+                  />
+                ))}
+              </div>
+            )}
+
+            {totalPages > 1 && (
+              <nav className="flex items-center justify-center gap-4 text-sm" aria-label="Pages">
+                {page > 1 ? (
+                  <Link
+                    href={href({ page: page - 1 > 1 ? page - 1 : null, match: results.mode === 'partial' ? 'partial' : null })}
+                    className="px-3 py-1.5 rounded-md border border-white/[0.1] text-gray-300 hover:text-white"
+                  >
+                    ← Previous
+                  </Link>
+                ) : (
+                  <span className="px-3 py-1.5 text-gray-700">← Previous</span>
+                )}
+                <span className="text-gray-500">
+                  {page} / {totalPages.toLocaleString()}
+                </span>
+                {page < totalPages ? (
+                  <Link
+                    href={href({ page: page + 1, match: results.mode === 'partial' ? 'partial' : null })}
+                    className="px-3 py-1.5 rounded-md border border-white/[0.1] text-gray-300 hover:text-white"
+                  >
+                    Next →
+                  </Link>
+                ) : (
+                  <span className="px-3 py-1.5 text-gray-700">Next →</span>
+                )}
+              </nav>
+            )}
+          </section>
+        )
+      )}
+
+      {/* What the archive holds */}
+      <footer className="text-xs text-gray-600 flex flex-wrap gap-x-4 gap-y-1">
+        {status.map(s => (
+          <span key={s.leagueId}>
+            {seasonOf.get(s.leagueId)}: {s.messages.toLocaleString()} messages{s.backfillDone ? '' : ' (importing)'}
+          </span>
+        ))}
+      </footer>
+    </div>
+  );
+}

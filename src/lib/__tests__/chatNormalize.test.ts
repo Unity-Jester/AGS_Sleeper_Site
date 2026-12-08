@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { compareIds, decodeEntities, maxId, minId, slimAttachment, toChatRow, type SleeperChatMessage } from '../chat/normalize';
+import { compareIds, decodeEntities, maxId, minId, settingChanges, slimAttachment, toChatRow, type SleeperChatMessage } from '../chat/normalize';
 import { highlightSubstring, likePattern, HIGHLIGHT_START as S, HIGHLIGHT_END as E } from '../chat/search';
 import { cleanDatabaseUrl } from '../chat/db';
 import { tokenExpiry } from '../chat/sleeperChat';
@@ -57,6 +57,40 @@ describe('slimAttachment', () => {
   it('handles a missing attachment', () => {
     expect(slimAttachment(null)).toBeNull();
     expect(slimAttachment({})).toBeNull();
+  });
+});
+
+describe('settingChanges', () => {
+  it('keeps each changed setting with its old and new value', () => {
+    // The shape Sleeper posts with "The commissioner changed scoring settings"
+    expect(
+      slimAttachment({ type: 'scoring_settings_change', data: { pass_int: [-1.5, -2.0] } })
+    ).toEqual({ type: 'scoring_settings_change', changes: [{ key: 'pass_int', from: -1.5, to: -2 }] });
+  });
+
+  it('drops settings that only went from unset to zero', () => {
+    expect(
+      settingChanges({ qb_hit: [null, 0.0], bonus_rec_te: [null, 0], pass_int: [-2.0, -1.5], def_td: [6, 6] })
+    ).toEqual([{ key: 'pass_int', from: -2, to: -1.5 }]);
+  });
+
+  it('ignores float rounding noise', () => {
+    // Seen in a real scoring change: per-yard values re-saved as 32-bit floats
+    expect(settingChanges({ pass_yd: [0.03999999910593033, 0.04], rush_yd: [0.10000000149011612, 0.1] })).toEqual([]);
+  });
+
+  it('keeps settings turned on from unset, and non-numeric values', () => {
+    expect(settingChanges({ rec: [null, 0.5], waiver_type: ['rolling', 'faab'], trade_review: [false, true] })).toEqual([
+      { key: 'rec', from: null, to: 0.5 },
+      { key: 'waiver_type', from: 'rolling', to: 'faab' },
+      { key: 'trade_review', from: false, to: true },
+    ]);
+  });
+
+  it('ignores data it does not recognise', () => {
+    expect(settingChanges(null)).toEqual([]);
+    expect(settingChanges([1, 2])).toEqual([]);
+    expect(settingChanges({ odd: 'value', short: [1] })).toEqual([]);
   });
 });
 

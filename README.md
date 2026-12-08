@@ -55,6 +55,8 @@ Sleeper's chat isn't in its public API, so this feature reads it the way the Sle
 3. **League**: set `CHAT_LEAGUE_ID` (or `NEXT_PUBLIC_LEAGUE_ID`) to any season of the league. Every earlier season is included, and so is next season after the league renews.
 4. Redeploy, then open the league's **Chat** page. The first visit starts importing the archive. With the page open it takes a few minutes for five seasons (about 95,000 messages). To import it all in one go instead, run `npm run chat:sync` from any machine with the three variables set.
 
+**System posts**: Sleeper's `sys` account posts settings changes (with each setting's old and new value), transactions, trade-block listings, name changes and commissioner actions (schedule, draft order and time, roster fixes, owner changes, members joining or removed, dues) into the chat. They're hidden from searches by default; the Show menu, the quick-view links and the `sys` entry in the person menu bring them up.
+
 **Staying current**: each Chat page view pulls the newest messages (at most every two minutes), and a daily Vercel cron (`vercel.json`) calls `/api/chat/sync` for everything else. Edits and reactions are picked up as messages are re-read; deleted messages stay in the archive.
 
 **Privacy**: the page is public. Only the configured league's chat is served, never other leagues the token's account belongs to, and the token never leaves the server.

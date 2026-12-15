@@ -3,6 +3,7 @@ import type { ChatMessageView } from '@/lib/chat/search';
 import type { SettingChange } from '@/lib/chat/normalize';
 import { HIGHLIGHT_END, HIGHLIGHT_START } from '@/lib/chat/search';
 import { cn } from '@/lib/utils';
+import ChatAvatar from './ChatAvatar';
 import LocalTime from './LocalTime';
 import SettingChangeList from './SettingChangeList';
 
@@ -45,33 +46,6 @@ function Highlighted({ text }: { text: string }) {
     rest = rest.slice(end + 1);
   }
   return <>{parts}</>;
-}
-
-function Avatar({ avatar, name, isBot }: { avatar: string | null; name: string; isBot: boolean }) {
-  if (avatar && /^[0-9a-f]+$/i.test(avatar)) {
-    return (
-      // eslint-disable-next-line @next/next/no-img-element
-      <img
-        src={`https://sleepercdn.com/avatars/thumbs/${avatar}`}
-        alt=""
-        width={36}
-        height={36}
-        loading="lazy"
-        className="w-9 h-9 rounded-full bg-gray-800 shrink-0"
-      />
-    );
-  }
-  return (
-    <div
-      className={cn(
-        'w-9 h-9 rounded-full shrink-0 flex items-center justify-center text-sm font-semibold',
-        isBot ? 'bg-sleeper-accent/15 text-gold-400' : 'bg-gray-800 text-gray-400'
-      )}
-      aria-hidden="true"
-    >
-      {name.slice(0, 1).toUpperCase()}
-    </div>
-  );
 }
 
 // What a settings change post changed. Sleeper names the settings without
@@ -156,7 +130,7 @@ export default function ChatMessage({ message, season, contextHref, showContextL
         focused && 'bg-gold-500/[0.07] ring-1 ring-inset ring-gold-500/40 rounded-lg'
       )}
     >
-      <Avatar avatar={message.authorAvatar} name={message.authorName} isBot={message.isBot} />
+      <ChatAvatar avatar={message.authorAvatar} name={message.authorName} isBot={message.isBot} />
       <div className="min-w-0 flex-1">
         <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
           <span className={cn('font-semibold text-sm', message.isBot ? 'text-gold-400' : 'text-white')}>

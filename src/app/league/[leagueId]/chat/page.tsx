@@ -201,6 +201,10 @@ export default async function ChatPage({ params, searchParams }: ChatPageProps) 
           {league.name} &middot; {totalMessages.toLocaleString()} messages
           {firstAt ? ` since ${monthYear(firstAt)}` : ''}
           {importing ? ' so far' : ', all searchable'}
+          {' '}&middot;{' '}
+          <Link href={`${base}/people`} className="text-gold-500/80 hover:text-gold-400 whitespace-nowrap">
+            Messages by member per season →
+          </Link>
         </p>
         <div className="keyline mt-4" />
       </div>

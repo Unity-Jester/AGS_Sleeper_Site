@@ -46,7 +46,7 @@ npm run dev
 
 ## League scoring adjustment
 
-The trade calculator's market values assume standard scoring at the league's PPR level, so the calculator rescales them for leagues that score differently (points per completion, TE premium, reduced receiving yards and so on). Each player's last three seasons of Sleeper stats, the latest counting most, are scored with the league's rules and with standard ones; his value moves by the change in his points over a replacement-level starter, measured as a share of the whole league's. Fringe players and players with under six games move with their position instead, no value moves more than +50% or -30%, and dynasty values take three quarters of the adjustment that this-season values take in full. Picks, report cards and the other pages keep unadjusted market values.
+The trade calculator's market values assume standard scoring at the league's PPR level, so the calculator rescales them for leagues that score differently (points per completion, TE premium, reduced receiving yards and so on). Each player's last three seasons of Sleeper stats, the latest counting most, are scored with the league's rules and with standard ones; his value moves by the change in his points over a replacement-level starter, measured as a share of the whole league's. Fringe players and players with under six games move with their position instead, no value moves more than +50% or -30%, and dynasty values take three quarters of the adjustment that this-season values take in full. The power rankings use the same adjusted values in both columns. Picks, report cards and the other pages keep unadjusted market values.
 
 ## Chat search
 

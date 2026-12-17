@@ -1,4 +1,6 @@
-import { SleeperRoster, SleeperUser, SleeperPlayersMap, FantasyCalcSettings } from '@/lib/types';
+import { SleeperLeague, SleeperRoster, SleeperUser, SleeperPlayersMap, FantasyCalcSettings } from '@/lib/types';
+import { getLeagueScoringMultipliers } from '@/lib/playerStats';
+import { DYNASTY_STRENGTH, scoringDifferences, scoringMultiplier, standardScoring } from '@/lib/leagueScoring';
 import type { TradedPickRecord } from '@/lib/tradeCalculator';
 import { getUserAvatarUrl, getUserByOwnerId } from '@/lib/sleeper';
 import {
@@ -11,6 +13,8 @@ import {
 import Image from 'next/image';
 
 interface PowerRankingsProps {
+  // Scoring and lineup, to adjust player values for the league's scoring
+  league: Pick<SleeperLeague, 'season' | 'scoring_settings' | 'roster_positions' | 'total_rosters'>;
   rosters: SleeperRoster[];
   users: SleeperUser[];
   players: SleeperPlayersMap;
@@ -22,6 +26,7 @@ interface PowerRankingsProps {
 }
 
 export default async function PowerRankings({
+  league,
   rosters,
   users,
   players,
@@ -29,11 +34,21 @@ export default async function PowerRankings({
   tradedPicks,
   draftRounds,
 }: PowerRankingsProps) {
-  // Fetch values from both sources in parallel
-  const [fcResult, dpValues] = await Promise.all([
+  // Fetch values from both sources, and how the league's scoring shifts
+  // them, in parallel
+  const [fcResult, dpValues, scoringMultipliers] = await Promise.all([
     fetchFantasyCalcValues(settings),
     fetchDynastyProcessValues(settings.numQbs),
+    getLeagueScoringMultipliers(league, players, settings.ppr),
   ]);
+
+  // Both sources assume standard scoring, so both take the same dynasty
+  // adjustment the trade calculator uses; picks stay at market value
+  const multiplierFor = (playerId: string) =>
+    scoringMultiplier(scoringMultipliers, playerId, players[playerId]?.position, DYNASTY_STRENGTH);
+  const scoringAdjusted =
+    scoringDifferences(league.scoring_settings || {}, standardScoring(settings.ppr)).length > 0 &&
+    Object.keys(scoringMultipliers.players).length > 0;
 
   // Extract player values from FantasyCalc result
   const fcValues = fcResult.playerValues;
@@ -61,8 +76,8 @@ export default async function PowerRankings({
   );
 
   // Calculate rankings - FantasyCalc uses Sleeper IDs, DynastyProcess uses player names
-  const fcRankings = calculatePowerRankings(rosterData, users, fcValues, playerNames, false, pickValues);
-  const dpRankings = calculatePowerRankings(rosterData, users, dpValues, playerNames, true);
+  const fcRankings = calculatePowerRankings(rosterData, users, fcValues, playerNames, false, pickValues, multiplierFor);
+  const dpRankings = calculatePowerRankings(rosterData, users, dpValues, playerNames, true, undefined, multiplierFor);
 
   const hasFCData = fcValues.size > 0;
   const hasDPData = dpValues.size > 0;
@@ -161,7 +176,14 @@ export default async function PowerRankings({
 
   return (
     <div className="space-y-4">
-      <h2 className="text-xl font-semibold text-white">Power Rankings</h2>
+      <div>
+        <h2 className="text-xl font-semibold text-white">Power Rankings</h2>
+        {scoringAdjusted && (
+          <p className="text-xs text-gray-500 mt-1">
+            Player values are adjusted for this league&apos;s scoring, as in the trade calculator.
+          </p>
+        )}
+      </div>
 
       <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
         <RankingColumn

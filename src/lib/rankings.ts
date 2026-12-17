@@ -210,7 +210,9 @@ export function calculatePowerRankings(
   playerNames: Map<string, string>,
   matchByName: boolean = false,
   // Value added on top of the roster, e.g. owned future picks
-  extraValueByRoster?: Map<number, number>
+  extraValueByRoster?: Map<number, number>,
+  // Scales each player's value, e.g. for the league's scoring
+  multiplierFor?: (playerId: string) => number
 ): TeamPowerRanking[] {
   const rankings: TeamPowerRanking[] = [];
   const safePlayerValues = playerValues || new Map<string, number>();
@@ -233,6 +235,7 @@ export function calculatePowerRankings(
         // Match by Sleeper ID
         value = safePlayerValues.get(playerId) || 0;
       }
+      if (multiplierFor && value > 0) value = Math.round(value * multiplierFor(playerId));
 
       totalValue += value;
       if (value > 0) {

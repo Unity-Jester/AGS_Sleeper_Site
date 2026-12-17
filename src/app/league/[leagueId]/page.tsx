@@ -180,6 +180,7 @@ export default async function DashboardPage({ params }: LeaguePageProps) {
 
         {/* Power Rankings */}
         <PowerRankings
+          league={league}
           rosters={rosters}
           users={users}
           players={players}

@@ -12,6 +12,8 @@ interface TradeReportCardProps {
   // needs (they were ~0.9MB of page payload)
   reportCards: ClientReportCard[];
   totalTrades: number;
+  // Values are adjusted for the league's scoring
+  scoringAdjusted?: boolean;
 }
 
 // Grade color mapping. A-grades get the gold-foil treatment; the rest
@@ -277,7 +279,7 @@ function ReportCard({ card, rank }: { card: ClientReportCard; rank: number }) {
   );
 }
 
-export default function TradeReportCards({ reportCards, totalTrades }: TradeReportCardProps) {
+export default function TradeReportCards({ reportCards, totalTrades, scoringAdjusted }: TradeReportCardProps) {
   const [showAll, setShowAll] = useState(false);
 
   const displayedCards = showAll ? reportCards : reportCards.slice(0, 5);
@@ -295,6 +297,8 @@ export default function TradeReportCards({ reportCards, totalTrades }: TradeRepo
           </p>
           <p className="text-xs text-gray-500 mt-1">
             Values shown are averages of estimated trade-time value and current value
+            {scoringAdjusted &&
+              ", with players adjusted for this league's scoring: by that season's rules at the trade, and by today's now"}
           </p>
         </div>
       </div>

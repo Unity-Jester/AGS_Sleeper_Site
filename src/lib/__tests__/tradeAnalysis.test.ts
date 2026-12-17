@@ -255,3 +255,87 @@ describe('report card scope', () => {
     expect(byId.get(2)!.totalTrades).toBe(1);
   });
 });
+
+describe('league scoring in trade analysis', () => {
+  const none = { QB: 1, RB: 1, WR: 1, TE: 1 };
+  // Dynasty values take three quarters of a multiplier: 1.2 -> 1.15, 0.8 -> 0.85
+  const scoring = {
+    atTrade: { players: { p1: 1.2 }, positions: none },
+    current: { players: { p1: 0.8 }, positions: { ...none, QB: 1.2 } },
+  };
+
+  it('adjusts value at the trade and value today separately', () => {
+    const trade = makeTrade({ adds: { p1: 1, p2: 2 } });
+    const analysis = analyzeTrade(
+      trade, 1, PLAYERS, PLAYER_VALUES, PICK_VALUES, emptyPickMap, null, null, null, 1, scoring
+    )!;
+    expect(analysis.received.players[0].value.historical).toBe(3450);
+    expect(analysis.received.players[0].value.current).toBe(2550);
+    expect(analysis.received.totalValue.current).toBe(2550);
+    // No multiplier of his own and his position unchanged
+    expect(analysis.given.players[0].value.current).toBe(1000);
+    expect(analysis.netValue.current).toBe(1550);
+  });
+
+  it("moves players without their own multiplier with their position", () => {
+    const trade = makeTrade({ adds: { p4: 1, p2: 2 } });
+    const analysis = analyzeTrade(
+      trade, 1, PLAYERS, PLAYER_VALUES, PICK_VALUES, emptyPickMap, null, null, null, 1, scoring
+    )!;
+    expect(analysis.received.players[0].value.current).toBe(5750);
+    expect(analysis.received.players[0].value.historical).toBe(5000);
+  });
+
+  it('leaves an undrafted pick at market value', () => {
+    const pick: TradePick = { season: '2026', round: 1, roster_id: 2, previous_owner_id: 2, owner_id: 1 };
+    const trade = makeTrade({ adds: { p2: 2 }, draft_picks: [pick] });
+    const analysis = analyzeTrade(
+      trade, 1, PLAYERS, PLAYER_VALUES, PICK_VALUES, emptyPickMap, null, null, null, 1, scoring
+    )!;
+    expect(analysis.received.picks[0].value).toEqual({ historical: 5000, current: 5000, average: 5000 });
+  });
+
+  it('adjusts the player a pick became, not the pick it was', () => {
+    const pick: TradePick = { season: '2026', round: 1, roster_id: 2, previous_owner_id: 2, owner_id: 1 };
+    const trade = makeTrade({ adds: { p2: 2 }, draft_picks: [pick] });
+    const draftMap = new Map([
+      ['2026_1_2', { season: '2026', round: 1, pick: 3, rosterId: 1, playerId: 'p4', playerName: 'Young Quarterback' }],
+    ]);
+    const analysis = analyzeTrade(
+      trade, 1, PLAYERS, PLAYER_VALUES, PICK_VALUES, emptyPickMap, draftMap, null, null, 1, scoring
+    )!;
+    expect(analysis.received.picks[0].value.historical).toBe(5000);
+    expect(analysis.received.picks[0].value.current).toBe(5750);
+  });
+
+  it('grades report cards on the adjusted values', () => {
+    // p2 (RB 1000) for p3 (TE 980): a push at market value
+    const trade = makeTrade({ adds: { p2: 1, p3: 2 } });
+    const rosters = [makeRoster(1, 'u1'), makeRoster(2, 'u2')];
+    const users = [makeUser('u1', 'One'), makeUser('u2', 'Two')];
+    const cards = (scoringFor: Parameters<typeof generateAllReportCards>[11]) =>
+      generateAllReportCards(
+        [trade], rosters, users, PLAYERS, PLAYER_VALUES, PICK_VALUES, null, null, null, 1, null, scoringFor
+      );
+
+    expect(cards(null).find(c => c.rosterId === 1)!.pushes).toBe(1);
+
+    const runningBacksUp = { players: {}, positions: { ...none, RB: 1.4 } };
+    const adjusted = cards(() => ({ atTrade: runningBacksUp, current: runningBacksUp }));
+    const one = adjusted.find(c => c.rosterId === 1)!;
+    expect(one.wins).toBe(1);
+    // 1300 received vs 980 given
+    expect(one.totalValueGained).toBe(320);
+    expect(adjusted.find(c => c.rosterId === 2)!.losses).toBe(1);
+  });
+
+  it('keeps market values for a trade with no scoring', () => {
+    const trade = makeTrade({ adds: { p1: 1, p2: 2 } });
+    const rosters = [makeRoster(1, 'u1'), makeRoster(2, 'u2')];
+    const users = [makeUser('u1', 'One'), makeUser('u2', 'Two')];
+    const cards = generateAllReportCards(
+      [trade], rosters, users, PLAYERS, PLAYER_VALUES, PICK_VALUES, null, null, null, 1, null, () => null
+    );
+    expect(cards.find(c => c.rosterId === 1)!.totalValueGained).toBe(2000);
+  });
+});

@@ -24,6 +24,7 @@ import Standings from '@/components/Standings';
 import Matchup from '@/components/Matchup';
 import TransactionCard from '@/components/TransactionCard';
 import PowerRankings from '@/components/PowerRankings';
+import { getLeagueScoringMultipliers, getTradeScoring } from '@/lib/playerStats';
 import LuckIndex from '@/components/LuckIndex';
 import WeeklyAwards from '@/components/WeeklyAwards';
 
@@ -127,6 +128,12 @@ export default async function DashboardPage({ params }: LeaguePageProps) {
       playerValues,
       playerMapping
     );
+    // Trade chips match the Trades page: values in this league's scoring
+    const scoringFor = await getTradeScoring(
+      [{ league, trades: seasonTrades }],
+      players,
+      await getLeagueScoringMultipliers(league, players, settings.ppr)
+    );
     const reportCards = generateAllReportCards(
       seasonTrades,
       rosters,
@@ -137,7 +144,9 @@ export default async function DashboardPage({ params }: LeaguePageProps) {
       draftMap,
       historicalData,
       playerMapping,
-      fcScale
+      fcScale,
+      null,
+      scoringFor
     );
     const tradeValues = buildTradeValueMap(reportCards);
     // Waiver chips on the same scale as trade chips: the sheet's value, or

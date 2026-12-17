@@ -23,6 +23,21 @@ import {
   getNearestHistoricalPlayerValue,
   getNearestHistoricalPickValue,
 } from './historicalValues';
+import { DYNASTY_STRENGTH, TradeScoring, scoringMultiplier } from './leagueScoring';
+
+// What the league's scoring does to a player's dynasty value: at the time
+// of the trade and today. 1 without scoring data.
+function scoringFactors(
+  scoring: TradeScoring | null,
+  playerId: string,
+  position: string | null | undefined
+): { atTrade: number; current: number } {
+  if (!scoring) return { atTrade: 1, current: 1 };
+  return {
+    atTrade: scoringMultiplier(scoring.atTrade, playerId, position, DYNASTY_STRENGTH),
+    current: scoringMultiplier(scoring.current, playerId, position, DYNASTY_STRENGTH),
+  };
+}
 
 // Age depreciation factors by position (fallback estimation)
 const AGE_FACTORS: Record<string, { peakAge: number; decayRate: number }> = {
@@ -227,7 +242,10 @@ function getPickValue(
   draftMap: Map<string, DraftedPlayer> | null,
   historicalData: HistoricalValueData | null,
   playerMapping: Map<string, string> | null,
-  fcScale: number = 1
+  fcScale: number = 1,
+  // League scoring multiplier for the player a pick became; the pick
+  // itself, before its draft, stays at market value
+  currentScoring: (playerId: string) => number = () => 1
 ): { value: TradeAssetValue; becamePlayer: DraftedPlayer | null; wasUsedByTeam: boolean } {
   // FantasyCalc fallbacks are rescaled onto the sheet's value scale
   // whenever sheet data is in play, or mixed-source sums skew the trade
@@ -247,7 +265,9 @@ function getPickValue(
     const sheetCurrent = historicalData && playerMapping
       ? getCurrentPlayerValue(draftedPlayer.playerId, historicalData, playerMapping)
       : null;
-    const finalCurrent = sheetCurrent ?? (playerValues[draftedPlayer.playerId] ?? 0) * scale;
+    const finalCurrent =
+      (sheetCurrent ?? (playerValues[draftedPlayer.playerId] ?? 0) * scale) *
+      currentScoring(draftedPlayer.playerId);
     return {
       value: createAssetValue(finalHistorical, finalCurrent),
       becamePlayer: draftedPlayer,
@@ -277,9 +297,13 @@ export function analyzeTrade(
   draftMap: Map<string, DraftedPlayer> | null = null,
   historicalData: HistoricalValueData | null = null,
   playerMapping: Map<string, string> | null = null,
-  fcScale: number = 1
+  fcScale: number = 1,
+  // Adjusts player values for the league's scoring; null leaves them at market
+  scoring: TradeScoring | null = null
 ): TradeAnalysis | null {
   const fallbackScale = historicalData ? fcScale : 1;
+  const currentScoring = (playerId: string) =>
+    scoringFactors(scoring, playerId, players[playerId]?.position).current;
   if (!trade.roster_ids.includes(rosterId)) {
     return null;
   }
@@ -315,13 +339,16 @@ export function analyzeTrade(
 
         // Fall back to estimation/current values if no historical data
         const fallbackCurrent = (playerValues[playerId] || 0) * fallbackScale;
-        const finalCurrent = currentValue ?? fallbackCurrent;
-        const finalHistorical = historicalValue ?? estimateHistoricalValue(
-          finalCurrent,
+        const marketCurrent = currentValue ?? fallbackCurrent;
+        const marketHistorical = historicalValue ?? estimateHistoricalValue(
+          marketCurrent,
           position,
           ageAtTrade,
           trade.created
         );
+        const factors = scoringFactors(scoring, playerId, player?.position);
+        const finalCurrent = marketCurrent * factors.current;
+        const finalHistorical = marketHistorical * factors.atTrade;
 
         const value = createAssetValue(finalHistorical, finalCurrent);
 
@@ -351,7 +378,8 @@ export function analyzeTrade(
         draftMap,
         historicalData,
         playerMapping,
-        fcScale
+        fcScale,
+        currentScoring
       );
 
       receivedPicks.push({
@@ -399,13 +427,16 @@ export function analyzeTrade(
         }
 
         const fallbackCurrent = (playerValues[playerId] || 0) * fallbackScale;
-        const finalCurrent = currentValue ?? fallbackCurrent;
-        const finalHistorical = historicalValue ?? estimateHistoricalValue(
-          finalCurrent,
+        const marketCurrent = currentValue ?? fallbackCurrent;
+        const marketHistorical = historicalValue ?? estimateHistoricalValue(
+          marketCurrent,
           position,
           ageAtTrade,
           trade.created
         );
+        const factors = scoringFactors(scoring, playerId, player?.position);
+        const finalCurrent = marketCurrent * factors.current;
+        const finalHistorical = marketHistorical * factors.atTrade;
 
         const value = createAssetValue(finalHistorical, finalCurrent);
 
@@ -435,7 +466,8 @@ export function analyzeTrade(
         draftMap,
         historicalData,
         playerMapping,
-        fcScale
+        fcScale,
+        currentScoring
       );
 
       givenPicks.push({
@@ -587,7 +619,8 @@ export function generateTeamReportCard(
   historicalData: HistoricalValueData | null = null,
   playerMapping: Map<string, string> | null = null,
   prebuiltPickOwnershipMap: Map<string, PickOwnershipInfo> | null = null,
-  fcScale: number = 1
+  fcScale: number = 1,
+  scoringFor: ((trade: SleeperTransaction) => TradeScoring | null) | null = null
 ): TeamReportCard {
   const roster = rosters.find(r => r.roster_id === rosterId);
   const user = roster ? users.find(u => u.user_id === roster.owner_id) : null;
@@ -607,7 +640,8 @@ export function generateTeamReportCard(
       draftMap,
       historicalData,
       playerMapping,
-      fcScale
+      fcScale,
+      scoringFor?.(trade) ?? null
     );
     if (analysis) {
       trades.push(analysis);
@@ -679,7 +713,10 @@ export function generateAllReportCards(
   fcScale: number = 1,
   // Who managed each roster when each trade was made (tradeId -> rosterId
   // -> owner). A card only grades its current manager's trades.
-  ownerAtTrade: Map<string, Map<number, string>> | null = null
+  ownerAtTrade: Map<string, Map<number, string>> | null = null,
+  // League scoring multipliers for each trade: as of the trade, and today.
+  // Without it every value is the market's.
+  scoringFor: ((trade: SleeperTransaction) => TradeScoring | null) | null = null
 ): TeamReportCard[] {
   const reportCards: TeamReportCard[] = [];
   const gradable = allTrades.filter(t => !isFaabOnlyTrade(t));
@@ -706,7 +743,8 @@ export function generateAllReportCards(
       historicalData,
       playerMapping,
       pickOwnershipMap,
-      fcScale
+      fcScale,
+      scoringFor
     );
     reportCards.push(reportCard);
   }

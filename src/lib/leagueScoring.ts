@@ -39,6 +39,12 @@ export function standardScoring(ppr: number): Scoring {
   };
 }
 
+// The PPR level market values are requested for: none, half or full
+export function marketPpr(scoring: Scoring | null | undefined): 0 | 0.5 | 1 {
+  const rec = scoring?.rec ?? 1;
+  return rec === 0 ? 0 : rec === 0.5 ? 0.5 : 1;
+}
+
 // Sleeper's stat keys match its scoring keys (position bonuses such as
 // bonus_rec_te included), so points are a straight dot product.
 export function fantasyPoints(stats: StatLine, scoring: Scoring): number {
@@ -274,4 +280,24 @@ export function scoringMultiplier(
   const full =
     multipliers.players[playerId] ?? (isSkillPosition(position) ? multipliers.positions[position] : 1);
   return 1 + (full - 1) * strength;
+}
+
+// ---------------------------------------------------------------------------
+// Past trades
+// ---------------------------------------------------------------------------
+
+// Multipliers for grading a past trade: its value-at-trade side uses the
+// league's scoring and the stats known around the trade, its value-today
+// side the current ones
+export interface TradeScoring {
+  atTrade: ScoringMultipliers;
+  current: ScoringMultipliers;
+}
+
+// The latest NFL season with games as of a date: the year's own from
+// September on, the previous year's before that. A trade made in the
+// offseason is priced on the seasons already played, not the one coming.
+export function statSeasonAt(timestampMs: number): number {
+  const date = new Date(timestampMs);
+  return date.getUTCMonth() >= 8 ? date.getUTCFullYear() : date.getUTCFullYear() - 1;
 }

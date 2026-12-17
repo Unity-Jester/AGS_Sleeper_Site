@@ -7,10 +7,12 @@ import {
   StatLine,
   computeScoringMultipliers,
   fantasyPoints,
+  marketPpr,
   replacementLevels,
   scoringDifferences,
   scoringMultiplier,
   standardScoring,
+  statSeasonAt,
 } from '../leagueScoring';
 import { slimSeasonStats } from '../playerStats';
 
@@ -261,5 +263,30 @@ describe('slimSeasonStats', () => {
       inactive: { pass_att: 3 },
     });
     expect(Object.keys(slim).sort()).toEqual(['qb', 'wr']);
+  });
+});
+
+describe('marketPpr', () => {
+  it('maps the reception value to none, half or full', () => {
+    expect(marketPpr({ rec: 0 })).toBe(0);
+    expect(marketPpr({ rec: 0.5 })).toBe(0.5);
+    expect(marketPpr({ rec: 1 })).toBe(1);
+    expect(marketPpr({ rec: 0.75 })).toBe(1);
+    expect(marketPpr({})).toBe(1);
+    expect(marketPpr(null)).toBe(1);
+  });
+});
+
+describe('statSeasonAt', () => {
+  it('is the season under way from September on', () => {
+    expect(statSeasonAt(Date.UTC(2024, 8, 1))).toBe(2024);
+    expect(statSeasonAt(Date.UTC(2024, 10, 15))).toBe(2024);
+    expect(statSeasonAt(Date.UTC(2024, 11, 31))).toBe(2024);
+  });
+
+  it('is the season just played before then', () => {
+    expect(statSeasonAt(Date.UTC(2025, 0, 10))).toBe(2024);
+    expect(statSeasonAt(Date.UTC(2025, 3, 28))).toBe(2024);
+    expect(statSeasonAt(Date.UTC(2025, 7, 31))).toBe(2024);
   });
 });

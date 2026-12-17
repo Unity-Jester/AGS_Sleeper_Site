@@ -5,6 +5,8 @@ import { SleeperPlayersMap, SleeperRoster, SleeperUser, DraftPickSelection } fro
 import { getPlayerAvatarUrl } from '@/lib/sleeper';
 import { getPositionTextColor, getTeamName, pickRoundLabel } from '@/lib/utils';
 import { getDraftPickOptions, getPickKey, calculateTradeValue } from '@/lib/rankings';
+import { ScoringDifference } from '@/lib/leagueScoring';
+import { scoringLabel, scoringValue } from '@/lib/scoringLabels';
 import {
   OwnedPick,
   PickTier,
@@ -21,10 +23,16 @@ interface TradeAnalyzerProps {
   players: SleeperPlayersMap;
   rosters: SleeperRoster[];
   users: SleeperUser[];
+  // Dynasty values, already adjusted for the league's scoring
   playerValues: Record<string, number>;
   pickValues: Record<string, number>;
   // This-season (redraft) values, for the win-now vs long-term view
   redraftValues: Record<string, number>;
+  // What the league's scoring did to each player's market value (1.12 =
+  // 12% above market); players at market value are left out
+  valueMultipliers?: Record<string, number>;
+  // Offensive scoring rules that differ from the standard the market assumes
+  scoringChanges?: ScoringDifference[];
   // Every future pick in the league and who holds it
   ownedPicks: OwnedPick[];
   // Early/Late pick value relative to Mid, per round
@@ -38,6 +46,8 @@ interface PlayerOption {
   team: string;
   value: number;
   redraftValue: number;
+  // League scoring multiplier already applied to value
+  multiplier: number;
 }
 
 type SelectedPlayer = PlayerOption;
@@ -91,6 +101,8 @@ export default function TradeAnalyzer({
   playerValues,
   pickValues,
   redraftValues,
+  valueMultipliers,
+  scoringChanges,
   ownedPicks,
   tierRatios,
 }: TradeAnalyzerProps) {
@@ -131,8 +143,9 @@ export default function TradeAnalyzer({
       team: p.team || 'FA',
       value: playerValues[id] || 0,
       redraftValue: redraftValues[id] || 0,
+      multiplier: valueMultipliers?.[id] ?? 1,
     };
-  }, [players, playerValues, redraftValues]);
+  }, [players, playerValues, redraftValues, valueMultipliers]);
 
   const playersList = useMemo(() => {
     return Object.entries(players)
@@ -552,6 +565,17 @@ export default function TradeAnalyzer({
         Select teams to add straight from their rosters and the picks they own. Next year&apos;s
         picks are valued early, mid or late by each team&apos;s projected finish.
       </p>
+      {scoringChanges && scoringChanges.length > 0 && valueMultipliers && Object.keys(valueMultipliers).length > 0 && (
+        <p className="text-xs text-gray-500 mb-4 -mt-2">
+          Player values are market values adjusted for this league&apos;s scoring, from how each
+          player&apos;s recent stats score here against standard scoring:{' '}
+          <span className="text-gray-400">
+            {scoringChanges
+              .map(c => `${scoringLabel(c.key)} ${scoringValue(c.key, c.league)}${c.standard !== 0 ? ` (standard ${scoringValue(c.key, c.standard)})` : ''}`)
+              .join(' · ')}
+          </span>
+        </p>
+      )}
 
       <div className={`grid gap-4 ${sides.length === 3 ? 'md:grid-cols-3' : 'md:grid-cols-2'}`}>
         {sides.map((side, sideIndex) => {
@@ -835,9 +859,10 @@ function TradeSide({
                 {player.position} - {player.team}
               </p>
             </div>
-            <span className="text-sm text-sleeper-accent font-medium">
-              {formatValue(player.value)}
-            </span>
+            <div className="text-right">
+              <p className="text-sm text-sleeper-accent font-medium">{formatValue(player.value)}</p>
+              <ScoringBadge player={player} formatValue={formatValue} />
+            </div>
             <button
               onClick={() => onRemovePlayer(sideIndex, player.id)}
               className="text-gray-500 hover:text-sleeper-red transition-colors"
@@ -975,6 +1000,20 @@ function TradeSide({
         )}
       </div>
     </div>
+  );
+}
+
+// How far the league's scoring moved a player from market value
+function ScoringBadge({ player, formatValue }: { player: PlayerOption; formatValue: (value: number) => string }) {
+  const percent = Math.round((player.multiplier - 1) * 100);
+  if (percent === 0 || player.value <= 0) return null;
+  return (
+    <p
+      className={`text-[11px] leading-tight ${percent > 0 ? 'text-sleeper-green' : 'text-sleeper-red'}`}
+      title={`Market value ${formatValue(player.value / player.multiplier)}, adjusted for this league's scoring`}
+    >
+      {percent > 0 ? '+' : '−'}{Math.abs(percent)}% scoring
+    </p>
   );
 }
 

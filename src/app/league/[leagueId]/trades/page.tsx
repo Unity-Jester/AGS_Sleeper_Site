@@ -8,6 +8,8 @@ import {
   buildClientPlayersMap,
 } from '@/lib/sleeper';
 import { getAllPlayers } from '@/lib/players';
+import { getLeagueScoringMultipliers } from '@/lib/playerStats';
+import { DYNASTY_STRENGTH, scoringDifferences, scoringMultiplier, standardScoring } from '@/lib/leagueScoring';
 import { fetchFantasyCalcValues, getDraftPickOptions } from '@/lib/rankings';
 import { buildOwnedPicks, deriveTierRatios } from '@/lib/tradeCalculator';
 import { generateAllReportCards } from '@/lib/tradeAnalysis';
@@ -75,8 +77,12 @@ export default async function TradesPage({ params }: LeaguePageProps) {
       league.total_rosters
     );
 
-    // Fetch player and pick values (for fallback)
-    const { playerValues, pickValues, redraftValues } = await fetchFantasyCalcValues(settings);
+    // Fetch player and pick values (for fallback), and how this league's
+    // scoring shifts them
+    const [{ playerValues, pickValues, redraftValues }, scoringMultipliers] = await Promise.all([
+      fetchFantasyCalcValues(settings),
+      getLeagueScoringMultipliers(league, players, settings.ppr),
+    ]);
 
     // Convert Maps to serializable objects for client component
     const playerValuesObj = Object.fromEntries(playerValues);
@@ -160,11 +166,28 @@ export default async function TradesPage({ params }: LeaguePageProps) {
       league.settings?.draft_rounds || 4
     );
     const tierRatios = deriveTierRatios(historicalData.dates, historicalData.values);
+
+    // The calculator prices players for this league's scoring: market
+    // values scaled by each player's scoring multiplier. This-season
+    // values take it in full, dynasty values in part. Report cards above
+    // keep the unadjusted market values their history is graded in.
+    const calculatorValues: Record<string, number> = {};
     const clientRedraftValues: Record<string, number> = {};
+    const valueMultipliers: Record<string, number> = {};
     for (const id of Object.keys(clientPlayers)) {
-      const v = redraftValues.get(id);
-      if (v) clientRedraftValues[id] = v;
+      const position = clientPlayers[id].position;
+      const market = playerValues.get(id);
+      if (market) {
+        const multiplier = scoringMultiplier(scoringMultipliers, id, position, DYNASTY_STRENGTH);
+        calculatorValues[id] = Math.round(market * multiplier);
+        if (multiplier !== 1) valueMultipliers[id] = multiplier;
+      }
+      const redraft = redraftValues.get(id);
+      if (redraft) {
+        clientRedraftValues[id] = Math.round(redraft * scoringMultiplier(scoringMultipliers, id, position));
+      }
     }
+    const scoringChanges = scoringDifferences(league.scoring_settings || {}, standardScoring(settings.ppr));
 
     return (
       <div className="space-y-8">
@@ -187,9 +210,11 @@ export default async function TradesPage({ params }: LeaguePageProps) {
           players={clientPlayers}
           rosters={rosters}
           users={users}
-          playerValues={playerValuesObj}
+          playerValues={calculatorValues}
           pickValues={pickValuesObj}
           redraftValues={clientRedraftValues}
+          valueMultipliers={valueMultipliers}
+          scoringChanges={scoringChanges}
           ownedPicks={ownedPicks}
           tierRatios={tierRatios}
         />

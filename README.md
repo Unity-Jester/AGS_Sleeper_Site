@@ -7,7 +7,7 @@ A premium Next.js hub for Sleeper fantasy football leagues with enhanced feature
 - **Dashboard**: Current standings, this week's matchups, power rankings, weekly awards (top score, biggest blowout, closest call), luck index (all-play expected wins vs actual record), and recent activity
 - **Matchup Center**: Week-by-week matchup browser with detailed lineup comparisons and all-time head-to-head records
 - **Draft Center**: Draft board visualization, draft value analysis comparing pick value at draft time vs current value, manager rankings by draft performance, best/worst picks tracking across all seasons
-- **Trade Center**: Trade analyzer with real-time valuations (2 and 3-team trades), trade report cards with curve grades (A+ to F) and win/loss records, historical trade browser across all seasons with value analysis at time of trade
+- **Trade Center**: Trade analyzer with real-time valuations (2 and 3-team trades) adjusted for the league's scoring, trade report cards with curve grades (A+ to F) and win/loss records, historical trade browser across all seasons with value analysis at time of trade
 - **League History**: Championship tracker, all-time records, head-to-head rivalry grid, and season-by-season archive
 - **Settings**: League configuration display including roster positions, scoring settings, waiver rules, and trade settings
 - **Chat search** (optional, one league per deployment): every season of the league chat archived to Postgres and searchable by word, phrase, member and season, with each result viewable in its conversation. See [Chat search](#chat-search)
@@ -43,6 +43,10 @@ npm run dev
 | `SLEEPER_TOKEN` | For chat search | Sleeper login token used to read the league chat (see below). Server-only; treat it like a password |
 | `DATABASE_URL` | For chat search | Postgres connection string for the chat archive (Neon's works as-is) |
 | `CHAT_LEAGUE_ID` | No | The league whose chat is archived; defaults to `NEXT_PUBLIC_LEAGUE_ID` |
+
+## League scoring adjustment
+
+The trade calculator's market values assume standard scoring at the league's PPR level, so the calculator rescales them for leagues that score differently (points per completion, TE premium, reduced receiving yards and so on). Each player's last three seasons of Sleeper stats, the latest counting most, are scored with the league's rules and with standard ones; his value moves by the change in his points over a replacement-level starter, measured as a share of the whole league's. Fringe players and players with under six games move with their position instead, no value moves more than +50% or -30%, and dynasty values take three quarters of the adjustment that this-season values take in full. Picks, report cards and the other pages keep unadjusted market values.
 
 ## Chat search
 

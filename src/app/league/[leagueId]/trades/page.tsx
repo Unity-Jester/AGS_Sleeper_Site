@@ -4,11 +4,12 @@ import {
   getLeagueRosters,
   getAllHistoricalTrades,
   getAllHistoricalDrafts,
+  getLeagueHistory,
   getTradedPicks,
   buildClientPlayersMap,
 } from '@/lib/sleeper';
 import { getAllPlayers } from '@/lib/players';
-import { getLeagueScoringMultipliers } from '@/lib/playerStats';
+import { getLeagueScoringMultipliers, getTradeScoring } from '@/lib/playerStats';
 import { DYNASTY_STRENGTH, scoringDifferences, scoringMultiplier, standardScoring } from '@/lib/leagueScoring';
 import { fetchFantasyCalcValues, getDraftPickOptions } from '@/lib/rankings';
 import { buildOwnedPicks, deriveTierRatios } from '@/lib/tradeCalculator';
@@ -59,7 +60,7 @@ export default async function TradesPage({ params }: LeaguePageProps) {
 
   try {
     // Fetch all data in parallel
-    const [league, users, rosters, players, allSeasonTrades, draftMap, historicalData, tradedPicks] = await Promise.all([
+    const [league, users, rosters, players, allSeasonTrades, draftMap, historicalData, tradedPicks, leagueChain] = await Promise.all([
       getLeague(leagueId),
       getLeagueUsers(leagueId),
       getLeagueRosters(leagueId),
@@ -68,6 +69,7 @@ export default async function TradesPage({ params }: LeaguePageProps) {
       getAllHistoricalDrafts(leagueId),
       fetchHistoricalValues(),
       getTradedPicks(leagueId).catch(() => []),
+      getLeagueHistory(leagueId).catch(() => []),
     ]);
 
     // Derive league settings for FantasyCalc API
@@ -111,6 +113,16 @@ export default async function TradesPage({ params }: LeaguePageProps) {
       for (const trade of season.trades) ownerAtTrade.set(trade.transaction_id, owners);
     }
 
+    // Grade trades in this league's scoring: each trade's value at the
+    // time by that season's rules and the stats known then, its value
+    // today by the current ones
+    const leagueById = new Map(leagueChain.map(l => [l.league_id, l]));
+    const scoringFor = await getTradeScoring(
+      allSeasonTrades.map(s => ({ league: leagueById.get(s.leagueId) ?? league, trades: s.trades })),
+      players,
+      scoringMultipliers
+    );
+
     const reportCards = generateAllReportCards(
       allTrades,
       rosters,
@@ -122,7 +134,8 @@ export default async function TradesPage({ params }: LeaguePageProps) {
       historicalData,
       playerMapping,
       fcScale,
-      ownerAtTrade
+      ownerAtTrade,
+      scoringFor
     );
 
     // Reuse the per-trade analyses already computed for the report cards
@@ -169,8 +182,7 @@ export default async function TradesPage({ params }: LeaguePageProps) {
 
     // The calculator prices players for this league's scoring: market
     // values scaled by each player's scoring multiplier. This-season
-    // values take it in full, dynasty values in part. Report cards above
-    // keep the unadjusted market values their history is graded in.
+    // values take it in full, dynasty values in part.
     const calculatorValues: Record<string, number> = {};
     const clientRedraftValues: Record<string, number> = {};
     const valueMultipliers: Record<string, number> = {};
@@ -220,7 +232,11 @@ export default async function TradesPage({ params }: LeaguePageProps) {
         />
 
         {/* Trade Report Cards */}
-        <TradeReportCards reportCards={clientReportCards} totalTrades={totalTrades} />
+        <TradeReportCards
+          reportCards={clientReportCards}
+          totalTrades={totalTrades}
+          scoringAdjusted={scoringChanges.length > 0 && Object.keys(scoringMultipliers.players).length > 0}
+        />
 
         {/* Trade History - All Seasons */}
         <TradeHistory

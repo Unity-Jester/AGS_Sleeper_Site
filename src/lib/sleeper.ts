@@ -289,6 +289,10 @@ export interface DraftedPlayer {
   playerName: string;
   // When the draft started
   draftedAt?: number;
+  // Rookie drafts only: the pick's place in its round and the draft's team
+  // count. Startup drafts run on a different value curve.
+  slot?: number;
+  teams?: number;
 }
 
 // Get all draft picks from all historical seasons
@@ -349,6 +353,10 @@ async function buildDraftMap(leagueIds: string[]): Promise<Map<string, DraftedPl
       tradedPicks
     );
 
+    const teams = draft.settings?.teams || rosters.length;
+    // Rookie drafts are a handful of rounds; startups fill whole rosters
+    const isRookieDraft = draft.settings?.player_type === 1 || (draft.settings?.rounds ?? 99) <= 6;
+
     for (const pick of picks) {
       // Trade records reference a pick by its ORIGINAL slot owner, but in
       // draft results roster_id is whoever actually made the pick (the
@@ -366,11 +374,33 @@ async function buildDraftMap(leagueIds: string[]): Promise<Map<string, DraftedPl
         playerName: pick.metadata?.first_name && pick.metadata?.last_name
           ? `${pick.metadata.first_name} ${pick.metadata.last_name}`
           : pick.player_id,
+        ...(isRookieDraft && teams > 0
+          ? { slot: pick.pick_no - (pick.round - 1) * teams, teams }
+          : {}),
       });
     }
   }
 
   return draftMap;
+}
+
+// Order of a season's coming draft, once it has been set in Sleeper: each
+// round's slot (1 = first pick) by the pick's original owner. Null before
+// then; Sleeper lists a placeholder order for drafts nobody has ordered.
+export async function getUpcomingDraftOrder(
+  leagueId: string,
+  season: string
+): Promise<{ slotByOwner: Record<number, number>; draft: SleeperDraft } | null> {
+  const listed = (await getLeagueDrafts(leagueId)).find(
+    d => d.season === season && d.status !== 'complete' && d.draft_order && Object.keys(d.draft_order).length > 0
+  );
+  if (!listed) return null;
+  const draft = await getDraft(listed.draft_id);
+  const slotByOwner: Record<number, number> = {};
+  for (const [slot, rosterId] of Object.entries(draft.slot_to_roster_id || {})) {
+    if (rosterId) slotByOwner[rosterId] = Number(slot);
+  }
+  return Object.keys(slotByOwner).length > 0 ? { slotByOwner, draft } : null;
 }
 
 // Get previous league IDs (for history). Ancestor leagues can be deleted

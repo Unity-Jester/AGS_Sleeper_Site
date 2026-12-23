@@ -9,14 +9,13 @@ import { ScoringDifference } from '@/lib/leagueScoring';
 import { scoringLabel, scoringValue } from '@/lib/scoringLabels';
 import {
   OwnedPick,
-  PickTier,
   TierRatios,
   calculateValueAdjustment,
   fairTradeBand,
   netChanges,
   projectPickTier,
-  tieredPickValue,
 } from '@/lib/tradeCalculator';
+import { PickMarket, PickPlace, pickPrice, slotLabel, slotTier } from '@/lib/pickSlots';
 import Image from 'next/image';
 
 interface TradeAnalyzerProps {
@@ -37,6 +36,8 @@ interface TradeAnalyzerProps {
   ownedPicks: OwnedPick[];
   // Early/Late pick value relative to Mid, per round
   tierRatios: TierRatios;
+  // Values of the incoming class's rookies, best first, by season
+  rookieValues: Record<string, number[]>;
 }
 
 interface PlayerOption {
@@ -56,7 +57,8 @@ interface SelectedPick {
   id: string;
   pick: DraftPickSelection;
   value: number;
-  tier: PickTier;
+  // Slot or third of the round it's priced at; null for the round's average
+  place: PickPlace;
   // Team whose slot this is; null for a generic pick
   originalRosterId: number | null;
 }
@@ -65,7 +67,7 @@ interface PickOption {
   id: string;
   season: string;
   round: number;
-  tier: PickTier;
+  place: PickPlace;
   value: number;
   originalRosterId: number;
   ownerRosterId: number;
@@ -91,6 +93,17 @@ const createEmptySide = (): TradeSideState => ({
 
 const TEAM_LABELS = ['A', 'B', 'C'];
 
+// "2027 1.01", "2027 1st (Early)" or "2027 1st"
+function PickName({ season, round, place }: { season: string; round: number; place: PickPlace }) {
+  if (typeof place === 'number') return <>{season} {slotLabel(round, place)}</>;
+  return (
+    <>
+      {season} {pickRoundLabel(round)}
+      {place && <span className="text-gray-400 font-normal"> ({place})</span>}
+    </>
+  );
+}
+
 const ownedPickId = (season: string, round: number, originalRosterId: number) =>
   `${season}-${round}-${originalRosterId}`;
 
@@ -105,15 +118,43 @@ export default function TradeAnalyzer({
   scoringChanges,
   ownedPicks,
   tierRatios,
+  rookieValues,
 }: TradeAnalyzerProps) {
-  const [sides, setSides] = useState<TradeSideState[]>([
+  const [rawSides, setSides] = useState<TradeSideState[]>([
     createEmptySide(),
     createEmptySide(),
   ]);
+  const [headliner, setHeadliner] = useState(false);
   const genericPickCounter = useRef(0);
 
   const pickOptions = useMemo(() => getDraftPickOptions(pickValues), [pickValues]);
   const nextSeason = pickOptions.seasons[0];
+
+  const pickMarket = useMemo<PickMarket>(
+    () => ({ pickValues, tierRatios, numTeams: rosters.length, rookieValues, headliner }),
+    [pickValues, tierRatios, rosters.length, rookieValues, headliner]
+  );
+
+  // Selected picks are repriced as their slot or the headliner option changes
+  const sides = useMemo(
+    () => rawSides.map(side => ({
+      ...side,
+      picks: side.picks.map(p => ({
+        ...p,
+        value: pickPrice(p.pick.season, p.pick.round, p.place, pickMarket).value,
+      })),
+    })),
+    [rawSides, pickMarket]
+  );
+
+  // The headliner option only matters while early 1sts are priced by slot
+  // from the usual shape, not from the market's own slot or rookie prices
+  const showHeadliner = sides.some(side => side.picks.some(p =>
+    p.pick.round === 1 &&
+    typeof p.place === 'number' &&
+    slotTier(p.place, rosters.length) === 'Early' &&
+    pickPrice(p.pick.season, 1, p.place, pickMarket).basis === 'shape'
+  ));
 
   // Build team list for dropdowns
   const teamOptions = useMemo(() => {
@@ -182,13 +223,16 @@ export default function TradeAnalyzer({
   const pickOptionsByOwner = useMemo(() => {
     const map = new Map<number, PickOption[]>();
     for (const p of ownedPicks) {
-      const tier = projectPickTier(p.season, nextSeason, projectedFinish.get(p.originalRosterId), rosters.length);
+      // Only the next draft is placed: by its set order, else by projection
+      const place: PickPlace = p.season !== nextSeason
+        ? null
+        : p.slot ?? projectPickTier(p.season, nextSeason, projectedFinish.get(p.originalRosterId), rosters.length);
       const option: PickOption = {
         id: ownedPickId(p.season, p.round, p.originalRosterId),
         season: p.season,
         round: p.round,
-        tier,
-        value: tieredPickValue(p.season, p.round, tier, pickValues, tierRatios),
+        place,
+        value: pickPrice(p.season, p.round, place, pickMarket).value,
         originalRosterId: p.originalRosterId,
         ownerRosterId: p.ownerRosterId,
       };
@@ -199,7 +243,7 @@ export default function TradeAnalyzer({
       list.sort((a, b) => a.season.localeCompare(b.season) || a.round - b.round || b.value - a.value);
     }
     return map;
-  }, [ownedPicks, nextSeason, projectedFinish, rosters.length, pickValues, tierRatios]);
+  }, [ownedPicks, nextSeason, projectedFinish, rosters.length, pickMarket]);
 
   // Get all selected player and pick IDs across all sides
   const allSelectedPlayerIds = useMemo(() => {
@@ -436,16 +480,24 @@ export default function TradeAnalyzer({
     ));
   }, []);
 
-  const addGenericPick = useCallback((sideIndex: number, season: string, round: number) => {
+  const addGenericPick = useCallback((sideIndex: number, season: string, round: number, place: PickPlace) => {
     genericPickCounter.current += 1;
     addSelectedPick(sideIndex, {
       id: `generic-${genericPickCounter.current}`,
       pick: { season, round, key: getPickKey({ season, round, key: '' }) },
-      value: tieredPickValue(season, round, 'Mid', pickValues, tierRatios),
-      tier: 'Mid',
+      value: pickPrice(season, round, place, pickMarket).value,
+      place,
       originalRosterId: null,
     });
-  }, [addSelectedPick, pickValues, tierRatios]);
+  }, [addSelectedPick, pickMarket]);
+
+  const setPickPlace = useCallback((sideIndex: number, pickId: string, place: PickPlace) => {
+    setSides(prev => prev.map((side, idx) =>
+      idx === sideIndex
+        ? { ...side, picks: side.picks.map(p => (p.id === pickId ? { ...p, place } : p)) }
+        : side
+    ));
+  }, []);
 
   const addOwnedPick = useCallback((sideIndex: number, option: PickOption) => {
     addSelectedPick(sideIndex, {
@@ -456,7 +508,7 @@ export default function TradeAnalyzer({
         key: getPickKey({ season: option.season, round: option.round, key: '' }),
       },
       value: option.value,
-      tier: option.tier,
+      place: option.place,
       originalRosterId: option.originalRosterId,
     });
   }, [addSelectedPick]);
@@ -563,8 +615,23 @@ export default function TradeAnalyzer({
       </div>
       <p className="text-xs text-gray-500 mb-4">
         Select teams to add straight from their rosters and the picks they own. Next year&apos;s
-        picks are valued early, mid or late by each team&apos;s projected finish.
+        picks are valued at their slot once the draft order is set, and until then early, mid or
+        late by each team&apos;s projected finish. Change a pick&apos;s slot after adding it.
       </p>
+      {showHeadliner && (
+        <label className="flex items-start gap-2 text-xs text-gray-400 mb-4 -mt-2 cursor-pointer">
+          <input
+            type="checkbox"
+            checked={headliner}
+            onChange={(e) => setHeadliner(e.target.checked)}
+            className="mt-0.5 accent-sleeper-accent"
+          />
+          <span>
+            Generational 1.01: price {nextSeason} like 2023&apos;s Bijan Robinson class, with more of
+            the early 1sts&apos; value in the first pick
+          </span>
+        </label>
+      )}
       {scoringChanges && scoringChanges.length > 0 && valueMultipliers && Object.keys(valueMultipliers).length > 0 && (
         <p className="text-xs text-gray-500 mb-4 -mt-2">
           Player values are market values adjusted for this league&apos;s scoring, from how each
@@ -595,7 +662,8 @@ export default function TradeAnalyzer({
               availablePicks={getAvailablePicks(sideIndex)}
               hasSourceTeams={sourceTeams.length > 0}
               pickOptions={pickOptions}
-              pickValues={pickValues}
+              pickMarket={pickMarket}
+              onSetPickPlace={setPickPlace}
               onUpdateSide={updateSide}
               onAddPlayer={addPlayer}
               onRemovePlayer={removePlayer}
@@ -798,11 +866,12 @@ interface TradeSideProps {
   availablePicks: PickOption[];
   hasSourceTeams: boolean;
   pickOptions: ReturnType<typeof getDraftPickOptions>;
-  pickValues: Record<string, number>;
+  pickMarket: PickMarket;
+  onSetPickPlace: (sideIndex: number, pickId: string, place: PickPlace) => void;
   onUpdateSide: (sideIndex: number, updates: Partial<TradeSideState>) => void;
   onAddPlayer: (sideIndex: number, player: SelectedPlayer) => void;
   onRemovePlayer: (sideIndex: number, playerId: string) => void;
-  onAddGenericPick: (sideIndex: number, season: string, round: number) => void;
+  onAddGenericPick: (sideIndex: number, season: string, round: number, place: PickPlace) => void;
   onAddOwnedPick: (sideIndex: number, option: PickOption) => void;
   onRemovePick: (sideIndex: number, pickId: string) => void;
   formatValue: (value: number) => string;
@@ -821,7 +890,8 @@ function TradeSide({
   availablePicks,
   hasSourceTeams,
   pickOptions,
-  pickValues,
+  pickMarket,
+  onSetPickPlace,
   onUpdateSide,
   onAddPlayer,
   onRemovePlayer,
@@ -888,8 +958,7 @@ function TradeSide({
             </div>
             <div className="flex-1 min-w-0">
               <p className="text-sm font-medium text-white">
-                {pickItem.pick.key}
-                {pickItem.tier !== 'Mid' && <span className="text-gray-400 font-normal"> ({pickItem.tier})</span>}
+                <PickName season={pickItem.pick.season} round={pickItem.pick.round} place={pickItem.place} />
               </p>
               <p className="text-xs text-gray-400 truncate">
                 {pickItem.originalRosterId !== null
@@ -897,6 +966,15 @@ function TradeSide({
                   : 'Draft Pick'}
               </p>
             </div>
+            {pickItem.pick.season === pickOptions.seasons[0] && (
+              <PlaceSelect
+                round={pickItem.pick.round}
+                numTeams={pickMarket.numTeams}
+                place={pickItem.place}
+                onChange={(place) => onSetPickPlace(sideIndex, pickItem.id, place)}
+                label={`Slot for ${pickItem.pick.key}`}
+              />
+            )}
             <span className="text-sm text-sleeper-accent font-medium">
               {formatValue(pickItem.value)}
             </span>
@@ -972,14 +1050,14 @@ function TradeSide({
       <PickSelector
         show={side.showPickSelector}
         onToggle={() => onUpdateSide(sideIndex, { showPickSelector: !side.showPickSelector })}
-        onAddGeneric={(season, round) => onAddGenericPick(sideIndex, season, round)}
+        onAddGeneric={(season, round, place) => onAddGenericPick(sideIndex, season, round, place)}
         onAddOwned={(option) => onAddOwnedPick(sideIndex, option)}
         availablePicks={availablePicks}
         hasSourceTeams={hasSourceTeams}
         fromLabel={fromLabel}
         teamNameById={teamNameById}
         pickOptions={pickOptions}
-        pickValues={pickValues}
+        pickMarket={pickMarket}
         formatValue={formatValue}
       />
 
@@ -1017,18 +1095,55 @@ function ScoringBadge({ player, formatValue }: { player: PlayerOption; formatVal
   );
 }
 
+// Where a pick lands: anywhere in the round, a third of it, or a slot
+function PlaceSelect({
+  round,
+  numTeams,
+  place,
+  onChange,
+  label,
+  className = 'px-1 py-1 text-xs',
+}: {
+  round: number;
+  numTeams: number;
+  place: PickPlace;
+  onChange: (place: PickPlace) => void;
+  label: string;
+  className?: string;
+}) {
+  return (
+    <select
+      aria-label={label}
+      value={place ?? ''}
+      onChange={(e) => {
+        const v = e.target.value;
+        onChange(v === '' ? null : v === 'Early' || v === 'Mid' || v === 'Late' ? v : Number(v));
+      }}
+      className={`${className} bg-gray-700 border border-gray-600 rounded text-white focus:outline-none focus:border-sleeper-accent`}
+    >
+      <option value="">Any</option>
+      <option value="Early">Early</option>
+      <option value="Mid">Mid</option>
+      <option value="Late">Late</option>
+      {Array.from({ length: numTeams }, (_, i) => (
+        <option key={i + 1} value={i + 1}>{slotLabel(round, i + 1)}</option>
+      ))}
+    </select>
+  );
+}
+
 // Pick Selector Component
 interface PickSelectorProps {
   show: boolean;
   onToggle: () => void;
-  onAddGeneric: (season: string, round: number) => void;
+  onAddGeneric: (season: string, round: number, place: PickPlace) => void;
   onAddOwned: (option: PickOption) => void;
   availablePicks: PickOption[];
   hasSourceTeams: boolean;
   fromLabel: string;
   teamNameById: (rosterId: number) => string;
   pickOptions: ReturnType<typeof getDraftPickOptions>;
-  pickValues: Record<string, number>;
+  pickMarket: PickMarket;
   formatValue: (value: number) => string;
 }
 
@@ -1042,15 +1157,19 @@ function PickSelector({
   fromLabel,
   teamNameById,
   pickOptions,
-  pickValues,
+  pickMarket,
   formatValue,
 }: PickSelectorProps) {
   const [season, setSeason] = useState(pickOptions.seasons[0]);
   const [round, setRound] = useState(1);
   const [generic, setGeneric] = useState(false);
 
-  const currentKey = `${season} ${pickRoundLabel(round)}`;
-  const currentValue = pickValues[currentKey] || 0;
+  const [slot, setSlot] = useState<PickPlace>(null);
+
+  // Only the next draft's picks can be placed
+  const canPlace = season === pickOptions.seasons[0];
+  const place = canPlace ? slot : null;
+  const currentValue = pickPrice(season, round, place, pickMarket).value;
 
   const close = () => {
     setGeneric(false);
@@ -1083,8 +1202,7 @@ function PickSelector({
               className="w-full flex items-center gap-2 py-1.5 px-1 hover:bg-gray-700 transition-colors text-left rounded"
             >
               <span className="text-sm text-white">
-                {option.season} {pickRoundLabel(option.round)}
-                {option.tier !== 'Mid' && <span className="text-gray-400"> ({option.tier})</span>}
+                <PickName season={option.season} round={option.round} place={option.place} />
               </span>
               <span className="text-xs text-gray-500 flex-1 truncate">
                 {option.originalRosterId !== option.ownerRosterId
@@ -1115,7 +1233,7 @@ function PickSelector({
 
   return (
     <div className="p-3 bg-gray-800 border border-gray-700 rounded-lg space-y-3">
-      <div className="grid grid-cols-2 gap-2">
+      <div className={`grid gap-2 ${canPlace ? 'grid-cols-3' : 'grid-cols-2'}`}>
         <div>
           <label className="block text-xs text-gray-500 mb-1">Year</label>
           <select
@@ -1140,10 +1258,23 @@ function PickSelector({
             ))}
           </select>
         </div>
+        {canPlace && (
+          <div>
+            <label className="block text-xs text-gray-500 mb-1">Slot</label>
+            <PlaceSelect
+              round={round}
+              numTeams={pickMarket.numTeams}
+              place={place}
+              onChange={setSlot}
+              label="Slot"
+              className="w-full px-2 py-1 text-sm"
+            />
+          </div>
+        )}
       </div>
       <div className="flex items-center justify-between">
         <span className="text-sm text-gray-400">
-          {currentKey}: <span className="text-sleeper-accent">{currentValue.toLocaleString()}</span>
+          <PickName season={season} round={round} place={place} />: <span className="text-sleeper-accent">{currentValue.toLocaleString()}</span>
         </span>
         <div className="flex gap-2">
           <button
@@ -1155,7 +1286,7 @@ function PickSelector({
           <button
             onClick={() => {
               setGeneric(false);
-              onAddGeneric(season, round);
+              onAddGeneric(season, round, place);
             }}
             className="px-3 py-1 bg-sleeper-accent text-black text-sm font-medium rounded hover:bg-sleeper-accent/80 transition-colors"
           >

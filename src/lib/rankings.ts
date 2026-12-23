@@ -1,6 +1,6 @@
 // Power Rankings from external sources
 import { FantasyCalcSettings, DraftPickSelection, TradeCalculation, TradeSide } from './types';
-import { isFairTrade, buildOwnedPicks, tieredPickValue, DEFAULT_TIER_RATIOS, TradedPickRecord } from './tradeCalculator';
+import { isFairTrade, buildOwnedPicks, TradedPickRecord } from './tradeCalculator';
 import { parseCSVLine, normalizePlayerName, pickRoundLabel, getTeamName } from './utils';
 
 export interface TeamPowerRanking {
@@ -27,7 +27,7 @@ export interface FantasyCalcPlayer {
 
 export interface FantasyCalcValues {
   playerValues: Map<string, number>;
-  pickValues: Map<string, number>;  // Key format: "2025 Mid 1st"
+  pickValues: Map<string, number>;  // Key format: "2027 1st", "2027 1st (Early)", "2027 Pick 1.01"
   // This-season (redraft) value by Sleeper ID: what a player is worth to a
   // contender right now, as opposed to their long-term dynasty value
   redraftValues: Map<string, number>;
@@ -77,9 +77,10 @@ export async function fetchFantasyCalcValues(
   }
 }
 
-// Check if a name is a draft pick (e.g., "2026 1st" or "2026 Pick 1.01")
+// Check if a name is a draft pick ("2027 1st", "2027 1st (Early)" or
+// "2027 Pick 1.01")
 function isPickName(name: string): boolean {
-  return /^\d{4}\s+(1st|2nd|3rd|4th|Pick\s+\d+\.\d+)$/i.test(name);
+  return /^\d{4}\s+((1st|2nd|3rd|4th)(\s+\((Early|Mid|Late)\))?|Pick\s+\d+\.\d+)$/i.test(name);
 }
 
 // Generate a pick key that matches FantasyCalc format (e.g., "2026 1st")
@@ -273,7 +274,7 @@ export function calculatePowerRankings(
 }
 
 // Value of the future picks each team holds: its own picks plus traded
-// ones, each priced as a generic (mid) pick of its round
+// ones, each priced as a generic pick of its round
 export function ownedPickValueByRoster(
   rosterIds: number[],
   tradedPicks: TradedPickRecord[],
@@ -283,7 +284,7 @@ export function ownedPickValueByRoster(
   const seasons = getDraftPickOptions(pickValues).seasons;
   const totals = new Map<number, number>(rosterIds.map(id => [id, 0]));
   for (const pick of buildOwnedPicks(rosterIds, tradedPicks, seasons, rounds)) {
-    const value = tieredPickValue(pick.season, pick.round, 'Mid', pickValues, DEFAULT_TIER_RATIOS);
+    const value = pickValues[getPickKey({ season: pick.season, round: pick.round, key: '' })] || 0;
     totals.set(pick.ownerRosterId, (totals.get(pick.ownerRosterId) ?? 0) + value);
   }
   return totals;

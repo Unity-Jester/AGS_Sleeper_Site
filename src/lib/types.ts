@@ -167,6 +167,9 @@ export interface SleeperPlayer {
   first_name?: string;
   last_name?: string;
   years_exp?: number;
+  metadata?: { rookie_year?: string } | null;
+  // Season he entered the league, lifted out of metadata
+  rookie_year?: string;
   college?: string | null;
   status?: string;
   injury_status?: string | null;

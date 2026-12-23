@@ -6,6 +6,7 @@ import {
   getAllHistoricalDrafts,
   getLeagueHistory,
   getTradedPicks,
+  getUpcomingDraftOrder,
   buildClientPlayersMap,
 } from '@/lib/sleeper';
 import { getAllPlayers } from '@/lib/players';
@@ -13,6 +14,7 @@ import { getLeagueScoringMultipliers, getTradeScoring } from '@/lib/playerStats'
 import { DYNASTY_STRENGTH, scoringDifferences, scoringMultiplier, standardScoring } from '@/lib/leagueScoring';
 import { fetchFantasyCalcValues, getDraftPickOptions } from '@/lib/rankings';
 import { buildOwnedPicks, deriveTierRatios } from '@/lib/tradeCalculator';
+import { pickInRound, rookieClassValues } from '@/lib/pickSlots';
 import { generateAllReportCards } from '@/lib/tradeAnalysis';
 import { fetchHistoricalValues, buildPlayerNameMapping } from '@/lib/historicalValues';
 import { estimateScaleFactor } from '@/lib/vault';
@@ -172,12 +174,20 @@ export default async function TradesPage({ params }: LeaguePageProps) {
     // Trade calculator inputs: who owns which future picks, how much an
     // early or late slot is worth relative to a mid one, and this-season
     // values for the players the calculator can show
+    const pickSeasons = getDraftPickOptions(pickValuesObj).seasons;
+    const nextOrder = await getUpcomingDraftOrder(leagueId, pickSeasons[0]).catch(() => null);
     const ownedPicks = buildOwnedPicks(
       rosters.map(r => r.roster_id),
       tradedPicks,
-      getDraftPickOptions(pickValuesObj).seasons,
+      pickSeasons,
       league.settings?.draft_rounds || 4
-    );
+    ).map(pick => {
+      const draftSlot = pick.season === pickSeasons[0] ? nextOrder?.slotByOwner[pick.originalRosterId] : undefined;
+      return nextOrder && draftSlot
+        ? { ...pick, slot: pickInRound(draftSlot, pick.round, nextOrder.draft, rosters.length) }
+        : pick;
+    });
+    const rookieValues = { [pickSeasons[0]]: rookieClassValues(pickSeasons[0], players, playerValues) };
     const tierRatios = deriveTierRatios(historicalData.dates, historicalData.values);
 
     // The calculator prices players for this league's scoring: market
@@ -229,6 +239,7 @@ export default async function TradesPage({ params }: LeaguePageProps) {
           scoringChanges={scoringChanges}
           ownedPicks={ownedPicks}
           tierRatios={tierRatios}
+          rookieValues={rookieValues}
         />
 
         {/* Trade Report Cards */}

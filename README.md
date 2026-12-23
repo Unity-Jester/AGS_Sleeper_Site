@@ -48,6 +48,12 @@ npm run dev
 
 The trade calculator's market values assume standard scoring at the league's PPR level, so the calculator rescales them for leagues that score differently (points per completion, TE premium, reduced receiving yards and so on). Each player's last three seasons of Sleeper stats, the latest counting most, are scored with the league's rules and with standard ones; his value moves by the change in his points over a replacement-level starter, measured as a share of the whole league's. Fringe players and players with under six games move with their position instead, no value moves more than +50% or -30%, and dynasty values take three quarters of the adjustment that this-season values take in full. The power rankings use the same adjusted values in both columns. Trade report cards, and the trade values shown with each trade, are graded in adjusted values too: a trade's value at the time uses that season's scoring rules and the three seasons played by then, its value today uses the current ones, and a traded pick is adjusted only once it has become a player. Picks, waiver values and the other pages keep unadjusted market values.
 
+### Draft pick values
+
+Next year's picks are priced by where they land. Until the draft order is set in Sleeper, that is early, mid or late, from each team's projected finish and FantasyCalc's price for that third of the round; any pick's slot can also be set by hand in the calculator. A specific slot uses the first of these available: FantasyCalc's own price for the slot; the rookie due there if the class goes in order of value, once a full round of rookies is priced; or the tier's price split by the average shape of the 2021-2024 classes, which puts the 1.01 about 13% above an early 1st and the 1.03 and 1.04 below it. The "Generational 1.01" option splits the early 1sts like 2023's Bijan Robinson class instead (about 20%).
+
+Trade report cards price a rookie pick at its slot when it was traded in the draft's calendar year, and as a mid pick before that, when nobody knew where it would land.
+
 ## Chat search
 
 Sleeper's chat isn't in its public API, so this feature reads it the way the Sleeper app does, through `sleeper.com/graphql`, signed in as one league member. The site copies the chat into Postgres and searches it there.

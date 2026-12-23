@@ -75,6 +75,8 @@ export interface OwnedPick {
   originalRosterId: number;
   // Team holding it now
   ownerRosterId: number;
+  // Place in its round, once the draft order is set
+  slot?: number;
 }
 
 export interface TradedPickRecord {
@@ -184,6 +186,8 @@ export function deriveTierRatios(
   return ratios;
 }
 
+// The market's own early/mid/late price when it has one (FantasyCalc splits
+// the next class only), otherwise the round's price scaled by the ratios
 export function tieredPickValue(
   season: string,
   round: number,
@@ -191,7 +195,10 @@ export function tieredPickValue(
   pickValues: Record<string, number>,
   ratios: TierRatios
 ): number {
-  const base = pickValues[`${season} ${pickRoundLabel(round)}`] || 0;
+  const label = `${season} ${pickRoundLabel(round)}`;
+  const listed = pickValues[`${label} (${tier})`];
+  if (listed) return listed;
+  const base = pickValues[label] || 0;
   const ratio = ratios[round]?.[tier] ?? 1;
   return Math.round(base * ratio);
 }

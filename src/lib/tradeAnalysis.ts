@@ -17,12 +17,11 @@ import { getTeamName, pickRoundLabel } from './utils';
 import {
   HistoricalValueData,
   getHistoricalPlayerValue,
-  getHistoricalPickValue,
   getCurrentPlayerValue,
   getCurrentPickValue,
   getNearestHistoricalPlayerValue,
-  getNearestHistoricalPickValue,
 } from './historicalValues';
+import { historicalPickPrice } from './historicalPickSlots';
 import { DYNASTY_STRENGTH, TradeScoring, scoringMultiplier } from './leagueScoring';
 
 // What the league's scoring does to a player's dynasty value: at the time
@@ -245,7 +244,8 @@ function getPickValue(
   fcScale: number = 1,
   // League scoring multiplier for the player a pick became; the pick
   // itself, before its draft, stays at market value
-  currentScoring: (playerId: string) => number = () => 1
+  currentScoring: (playerId: string) => number = () => 1,
+  players: SleeperPlayersMap = {}
 ): { value: TradeAssetValue; becamePlayer: DraftedPlayer | null; wasUsedByTeam: boolean } {
   // FantasyCalc fallbacks are rescaled onto the sheet's value scale
   // whenever sheet data is in play, or mixed-source sums skew the trade
@@ -255,12 +255,13 @@ function getPickValue(
   const genericPickKey = `${pick.season} ${pickRoundLabel(pick.round)}`;
   const fallbackPickValue = (pickValues[genericPickKey] || 0) * scale;
 
+  const draftedPlayer = draftMap?.get(`${pick.season}_${pick.round}_${pick.roster_id}`) ?? null;
+
   const historicalPickValue = historicalData
-    ? getNearestHistoricalPickValue(pick.season, pick.round, tradeDate, historicalData)
+    ? historicalPickPrice(pick, draftedPlayer, tradeDate, historicalData, players, playerMapping)
     : null;
   const finalHistorical = historicalPickValue ?? fallbackPickValue;
 
-  const draftedPlayer = draftMap?.get(`${pick.season}_${pick.round}_${pick.roster_id}`) ?? null;
   if (draftedPlayer) {
     const sheetCurrent = historicalData && playerMapping
       ? getCurrentPlayerValue(draftedPlayer.playerId, historicalData, playerMapping)
@@ -379,7 +380,8 @@ export function analyzeTrade(
         historicalData,
         playerMapping,
         fcScale,
-        currentScoring
+        currentScoring,
+        players
       );
 
       receivedPicks.push({
@@ -467,7 +469,8 @@ export function analyzeTrade(
         historicalData,
         playerMapping,
         fcScale,
-        currentScoring
+        currentScoring,
+        players
       );
 
       givenPicks.push({

@@ -18,12 +18,14 @@ export function slimPlayers(players: Record<string, Partial<SleeperPlayer>>): Sl
       const value = player[field];
       if (value !== undefined && value !== null) (kept as Record<string, unknown>)[field] = value;
     }
+    const rookieYear = player.metadata?.rookie_year;
+    if (rookieYear && /^[1-9]\d{3}$/.test(rookieYear)) kept.rookie_year = rookieYear;
     slim[id] = kept as SleeperPlayer;
   }
   return slim;
 }
 
-const loadSlimPlayers = cachedText('sleeper-players-slim-v1', 24 * 60 * 60, async () => {
+const loadSlimPlayers = cachedText('sleeper-players-slim-v2', 24 * 60 * 60, async () => {
   const response = await fetch(PLAYERS_URL, { cache: 'no-store' });
   if (!response.ok) {
     throw new Error(`Sleeper API error: ${response.status} ${response.statusText}`);
